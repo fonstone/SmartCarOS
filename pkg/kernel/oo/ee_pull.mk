@@ -71,6 +71,59 @@ OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_scheduler.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_sched_global.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_sched_partitioned.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_counter.c
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_counter_api.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_alarm.c
+
+ifeq ($(call iseeopt, OSEE_HAS_SPINLOCKS), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_spinlock.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_spinlock.c
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/Bmc.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/Bmc_inline.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/Bmc_generic_inline.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/arch/arm/Bmc_arm_inline.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/arch/arm/Bmc_aarch64_inline.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/arch/powerpc/Bmc_ppc_inline.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/bmc/arch/tricore/Bmc_tc_inline.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/LIB/bmc/Bmc.c
+endif
+
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/MemMap/Lib_MemMap.h
+
+ifeq ($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+endif
+
+ifeq ($(call iseeopt, OSEE_HAS_SERVICE_PROTECTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+endif
+
+ifeq ($(call iseeopt, OSEE_HAS_SCHEDULE_TABLES), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_schedule_table.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_schedule_table.c
+endif
+
+ifeq ($(call iseeopt, OSEE_HAS_IOC), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_ioc.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_ioc.c
+endif
+
+ifneq ($(call iseeopt, OSEE_SINGLECORE), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_multicore.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_multicore.c
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_rpc.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_rpc.c
+endif
+
+ifeq ($(call iseeopt, OSEE_HAS_TIMING_PROTECTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_tp.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_tp.c
+endif
+
+ifeq ($(call iseeopt, OSEE_HAS_ARTI), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_trace.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_trace.c
+endif
 
 endif	#OS_EE_KERNEL_OSEK

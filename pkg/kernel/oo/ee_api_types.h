@@ -258,7 +258,11 @@ typedef enum OsEE_status_type_tag {
 /* Error Codes for Dynamic APIs */
   E_OS_SYS_TASK,                                    /* (E_OS_SYS_INIT + 1U) */
   E_OS_SYS_STACK,                                   /* (E_OS_SYS_INIT + 2U) */
-  E_OS_SYS_ACT                                      /* (E_OS_SYS_INIT + 3U) */
+  E_OS_SYS_ACT,                                     /* (E_OS_SYS_INIT + 3U) */
+/* Protection/ Multicore extension errors */
+  E_OS_SYS_INTERNAL_DEADLOCK,                       /* (E_OS_SYS_INIT + 4U) */
+  E_OS_SYS_RPC_REQUEST_PENDING,                     /* (E_OS_SYS_INIT + 5U) */
+  E_OS_SYS_CORE_STARTUP                             /* (E_OS_SYS_INIT + 6U) */
 } OsEE_status_type;
 
 typedef OsEE_status_type                            StatusType;

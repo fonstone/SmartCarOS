@@ -1,0 +1,18 @@
+# 统一 LF 行尾，源码/脚本按文本处理。
+* text=auto eol=lf
+
+*.c      text eol=lf
+*.h      text eol=lf
+*.S      text eol=lf
+*.s      text eol=lf
+*.mk     text eol=lf
+*.txt    text eol=lf
+*.md     text eol=lf
+*.cmake  text eol=lf
+CMakeLists.txt text eol=lf
+
+*.png    binary
+*.jpg    binary
+*.pdf    binary
+*.a      binary
+*.o      binary

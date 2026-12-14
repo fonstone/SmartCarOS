@@ -1,0 +1,19 @@
+# 构建产物
+build/
+obj/
+lib/
+out/
+*.o
+*.a
+*.elf
+*.bin
+*.hex
+*.map
+*.d
+
+# 编辑器/系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini

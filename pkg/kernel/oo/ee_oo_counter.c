@@ -53,6 +53,18 @@
 
 #include "ee_internal.h"
 
+#if (defined(OSEE_HAS_SCHEDULE_TABLES))
+#include "ee_oo_schedule_table.h"
+#endif
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+#include "ee_oo_tp.h"
+#endif
+
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_rpc.h"
+#endif
+
 FUNC(void, OS_CODE)
   osEE_counter_insert_rel_trigger
 (
@@ -265,8 +277,13 @@ static FUNC(StatusType, OS_CODE)
     p_trigger_db = osEE_alarm_get_trigger_db(p_alarm_db);
   CONSTP2VAR(OsEE_TriggerCB, AUTOMATIC, OS_APPL_DATA)
     p_trigger_cb = p_trigger_db->p_trigger_cb;
+#if (defined(OSEE_COUNTER_TRIGGER_TYPES))
+  CONST(TickType, AUTOMATIC)
+    cycle = ((P2VAR(OsEE_AlarmCB, AUTOMATIC, OS_APPL_DATA))p_trigger_cb)->cycle;
+#else
   CONST(TickType, AUTOMATIC)
     cycle = p_trigger_cb->cycle;
+#endif
 
   ev = osEE_handle_action(&p_alarm_db->action);
 
@@ -376,7 +393,14 @@ FUNC(void, OS_CODE)
             p_triggered_cb = p_triggered_db->p_trigger_cb;
           }
 #if (defined(OSEE_COUNTER_TRIGGER_TYPES))
-          /* TODO */
+          if (p_trigger_to_be_handled->type == OSEE_TRIGGER_ALARM) {
+            ev = osEE_trigger_alarm(
+                  p_counter_db,
+                  (P2VAR(OsEE_AlarmDB, AUTOMATIC, OS_APPL_DATA))
+                    p_trigger_to_be_handled);
+          } else {
+            ev = E_OK;
+          }
 #elif (defined(OSEE_HAS_ALARMS))
           ev = osEE_trigger_alarm(
                 p_counter_db,
@@ -400,5 +424,17 @@ FUNC(void, OS_CODE)
     /* XXX: Unlock the core only at the End of The Service, to not incur in
             races when handling cycling triggers. */
     osEE_unlock_core_id(counter_core_id);
+
+#if (defined(OSEE_HAS_SCHEDULE_TABLES))
+    osEE_schedule_table_tick(counter_value);
+#endif
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_tick();
+#endif
+
+#if (!defined(OSEE_SINGLECORE))
+    osEE_rpc_handler();
+#endif
   }
 }

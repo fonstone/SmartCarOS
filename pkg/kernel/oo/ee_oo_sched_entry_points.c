@@ -53,6 +53,14 @@
 
 #include "ee_internal.h"
 
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+#include "ee_oo_tp.h"
+#endif
+
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif
+
 static FUNC(void, OS_CODE)
   osEE_scheduler_task_not_terminated
 (
@@ -77,6 +85,16 @@ FUNC(void, OS_CODE)
 
   p_to = osEE_scheduler_task_terminated(osEE_get_kernel(), osEE_get_curr_core(),
            &p_from);
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+  if (p_from->task_type <= OSEE_TASK_TYPE_EXTENDED) {
+    osEE_tp_task_stop(p_from->tid);
+  }
+#endif
+
+#if (defined(OSEE_HAS_ARTI))
+  osEE_trace_record(OSEE_TRACE_TASK_STOP, (uint16_t)p_from->tid, 0U);
+#endif
 
   if (p_from->task_type != OSEE_TASK_TYPE_ISR2) {
     osEE_change_context_from_task_end(p_from, p_to);
@@ -108,6 +126,12 @@ FUNC(void, OS_CODE)
       osEE_call_pre_task_hook(p_ccb);
     }
 #endif /* OSEE_HAS_PRETASKHOOK */
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_task_start(p_tdb_to->tid);
+#endif
+#if (defined(OSEE_HAS_ARTI))
+    osEE_trace_record(OSEE_TRACE_TASK_START, (uint16_t)p_tdb_to->tid, 0U);
+#endif
 #if (defined(OSEE_HAS_CONTEXT))
     p_ccb->os_context = OSEE_TASK_CTX;
 #endif /* OSEE_HAS_CONTEXT */

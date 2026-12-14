@@ -63,6 +63,7 @@
 #include "ee_compiler.h"
 #include "ee_utils.h"
 #include <stddef.h>
+#include <stdint.h>
 #if (defined(OSEE_AARCH64_SOC))
 #include "ee_aarch64_gic.h"
 #endif /* OSEE_AARCH64_SOC */
@@ -91,14 +92,6 @@ typedef enum {
 #if (!defined(CHAR_BIT))
 #define CHAR_BIT    (8U)
 #endif /* !CHAR_BIT */
-
-/* If INTMAX_MIN is not defined means the stdint.h is not included */
-#if (!defined(INTMAX_MIN))
-typedef unsigned char         uint8_t;
-typedef unsigned short int    uint16_t;
-typedef unsigned int          uint32_t;
-typedef unsigned long int     uint64_t;
-#endif /* !INTMAX_MIN */
 
 /* Define HAL types */
 typedef void *                OsEE_addr;

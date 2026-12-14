@@ -53,6 +53,31 @@
 
 #include "ee_internal.h"
 
+#if (defined(OSEE_HAS_SCHEDULE_TABLES))
+#include "ee_oo_schedule_table.h"
+#endif
+
+#if (defined(OSEE_HAS_IOC))
+#include "ee_oo_ioc.h"
+#endif
+
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_multicore.h"
+#include "ee_oo_rpc.h"
+#endif
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+#include "ee_oo_tp.h"
+#endif
+
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif
+
+#if (defined(OSEE_HAS_DFX))
+#include "ee_std_dfx.h"
+#endif
+
 #if (defined(OSEE_API_DYNAMIC))
 
 VAR(OsEE_KCB, OS_VAR_CLEARED) KCB;
@@ -194,6 +219,31 @@ FUNC(void, OS_CODE_INIT)
   /* TODO: configure how partition the SN in between Cores and set the core as
            configured*/
 #endif /* OSEE_SINGLECORE */
+
+#if (defined(OSEE_HAS_SCHEDULE_TABLES))
+  osEE_schedule_table_init();
+#endif
+
+#if (defined(OSEE_HAS_IOC))
+  osEE_ioc_init();
+#endif
+
+#if (!defined(OSEE_SINGLECORE))
+  osEE_multicore_init();
+  osEE_rpc_init();
+#endif
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+  osEE_tp_init();
+#endif
+
+#if (defined(OSEE_HAS_ARTI))
+  osEE_trace_init();
+#endif
+
+#if (defined(OSEE_HAS_DFX))
+  osEE_dfx_init();
+#endif
 }
 
 FUNC(OsEE_bool, OS_CODE)

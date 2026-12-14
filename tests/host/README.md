@@ -1,0 +1,37 @@
+# SmartCarOs Host Tests
+
+## Build
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/build_host.ps1
+```
+
+The script compiles `LIB`, all `BSW` modules, and `tests/host/test_*.c` into
+`build/smartcaros_tests.exe`.
+
+## Run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/build_host.ps1 -Run
+```
+
+Some Windows hosts enforce Device Guard / WDAC and refuse to launch freshly
+built unsigned executables (`WinError 4551`). In that case the build itself is
+the verification gate; run the tests on a permissive host or under WSL/Linux:
+
+```sh
+gcc -std=c99 -I LIB/libc -I LIB/bmc -I LIB/MemMap \
+    -I BSW/Common/api $(find BSW -type d -name api -printf '-I %p ') \
+    $(find LIB BSW -name '*.c') tests/host/test_*.c -o smartcaros_tests
+./smartcaros_tests
+```
+
+## Coverage
+
+- `test_lib.c` — `qn_*` memcpy/memset/string/rand, BMC atomics.
+- `test_bsw.c` — Det, Com bit packing/RX/TX chain, ComXf, IpduM, MCAL,
+  StbM/Tm, WdgM, Dem debounce, NvM round-trip, Vbl, Dcm session, Scm CPU load,
+  AES-CMAC RFC 4493 vector, E2E Profile 01.
+- `crypto_selftest.c` — standalone crypto/security suite (AES-CMAC, SHA-256,
+  CTR, KeyM/CryIf/Csm, Fvm, SecOC, IdsM, E2E). It has its own `main` and is
+  intentionally not matched by the `test_*.c` glob.

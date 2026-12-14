@@ -124,6 +124,11 @@ typedef enum {
 /* Forward declaration of MDB, needed for MCB p_next field. */
 struct OsEE_MDB_tag;
 
+#if (!defined(OSEE_SINGLECORE)) && (!defined(OSEE_SPIN_LOCK_TYPE))
+typedef volatile uint32_t OsEE_spin_lock;
+#define OSEE_SPIN_LOCK_TYPE OsEE_spin_lock
+#endif
+
 typedef struct OsEE_MCB_tag {
   P2VAR(struct OsEE_MDB_tag OSEE_CONST, TYPEDEF, OS_APPL_DATA)  p_next;
   VAR(TaskPrio, TYPEDEF)                                        prev_prio;

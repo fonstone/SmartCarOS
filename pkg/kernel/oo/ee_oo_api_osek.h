@@ -204,6 +204,29 @@ FUNC(StatusType, OS_CODE)
 
 #endif /* OSEE_HAS_ALARMS */
 
+#if (defined(OSEE_HAS_COUNTERS))
+FUNC(StatusType, OS_CODE)
+  GetCounterValue
+(
+  VAR(CounterType, AUTOMATIC) CounterID,
+  VAR(TickRefType, AUTOMATIC) Value
+);
+
+FUNC(StatusType, OS_CODE)
+  GetElapsedValue
+(
+  VAR(CounterType, AUTOMATIC) CounterID,
+  VAR(TickRefType, AUTOMATIC) Value,
+  VAR(TickRefType, AUTOMATIC) ElapsedValue
+);
+
+FUNC(StatusType, OS_CODE)
+  IncrementCounter
+(
+  VAR(CounterType, AUTOMATIC) CounterID
+);
+#endif /* OSEE_HAS_COUNTERS */
+
 LOCAL_INLINE FUNC(CoreIdType, OS_CODE)
   GetCoreID
 (

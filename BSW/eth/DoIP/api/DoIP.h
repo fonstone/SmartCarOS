@@ -1,0 +1,123 @@
+/**
+ * @file    DoIP.h
+ * @brief   SmartCarOs 车载以太网诊断（Diagnostics over IP）。
+ *
+ * 实现 ISO 13400 风格的车辆发现与 UDS over IP：解析 8 字节 DoIP 头，
+ * 处理车辆识别请求（0x0001/0x0002/0x0003）、路由激活（0x0005/0x0006）
+ * 与诊断报文（0x8001/0x8002/0x8003），并把 UDS 载荷交给 Dcm。
+ */
+
+#ifndef DOIP_H
+#define DOIP_H
+
+#include "Std_Types.h"
+#include "ComStack_Types.h"
+#include "Bsw_Config.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** @brief 连接数量。 */
+#define DOIP_NUM_CONNECTIONS            ((uint8)BSW_CFG_DOIP_MAX_CONNECTION)
+/** @brief VIN 长度。 */
+#define DOIP_VIN_LENGTH                 ((uint8)16U)
+/** @brief DoIP 头长度。 */
+#define DOIP_HEADER_LENGTH              ((uint16)8U)
+/** @brief 单帧最大长度（与套接字缓冲一致）。 */
+#define DOIP_MAX_FRAME                  ((uint16)256U)
+/** @brief 单帧最大载荷。 */
+#define DOIP_MAX_PAYLOAD                ((uint16)(DOIP_MAX_FRAME - DOIP_HEADER_LENGTH))
+/** @brief 响应重试队列深度。 */
+#define DOIP_QUEUE_DEPTH                ((uint8)4U)
+/** @brief DoIP 使用的 SoAd PDU。 */
+#define DOIP_PDU_ID                     ((PduIdType)3U)
+/** @brief 协议版本与反码。 */
+#define DOIP_PROTOCOL_VERSION           ((uint8)0x02U)
+#define DOIP_INVERSE_PROTOCOL_VERSION   ((uint8)0xFDU)
+/** @brief 本 ECU 逻辑地址（实体地址）。 */
+#define DOIP_LOGICAL_ADDRESS_ENTITY     ((uint16)0x0E80U)
+/** @brief 默认诊断仪逻辑地址。 */
+#define DOIP_LOGICAL_ADDRESS_TESTER     ((uint16)0x0E00U)
+/** @brief 路由激活成功响应码。 */
+#define DOIP_ROUTING_ACTIVATION_SUCCESS ((uint8)0x10U)
+/** @brief 连接无活动超时（主函数周期数）。 */
+#define DOIP_INACTIVITY_TIMEOUT         ((uint32)3000UL)
+
+/** @brief DoIP 载荷类型。 */
+#define DOIP_PT_GENERIC_NACK                    ((uint16)0x0000U)
+#define DOIP_PT_VEHICLE_ID_REQUEST              ((uint16)0x0001U)
+#define DOIP_PT_VEHICLE_ID_REQUEST_EID          ((uint16)0x0002U)
+#define DOIP_PT_VEHICLE_ID_REQUEST_VIN          ((uint16)0x0003U)
+#define DOIP_PT_VEHICLE_ANNOUNCEMENT            ((uint16)0x0004U)
+#define DOIP_PT_ROUTING_ACTIVATION_REQUEST      ((uint16)0x0005U)
+#define DOIP_PT_ROUTING_ACTIVATION_RESPONSE     ((uint16)0x0006U)
+#define DOIP_PT_DIAGNOSTIC_MESSAGE              ((uint16)0x8001U)
+#define DOIP_PT_DIAGNOSTIC_ACK                  ((uint16)0x8002U)
+#define DOIP_PT_DIAGNOSTIC_NACK                 ((uint16)0x8003U)
+
+/** @brief 诊断否定应答码。 */
+#define DOIP_DIAG_NACK_INVALID_SOURCE           ((uint8)0x00U)
+#define DOIP_DIAG_NACK_UNKNOWN_TARGET           ((uint8)0x01U)
+#define DOIP_DIAG_NACK_TOO_LARGE                ((uint8)0x02U)
+#define DOIP_DIAG_NACK_OUT_OF_MEMORY            ((uint8)0x03U)
+#define DOIP_DIAG_NACK_TARGET_UNREACHABLE       ((uint8)0x04U)
+
+/** @brief 连接状态。 */
+typedef uint8 DoIP_ConnectionStateType;
+#define DOIP_CONNECTION_STATE_CLOSED        ((DoIP_ConnectionStateType)0U)
+#define DOIP_CONNECTION_STATE_ACTIVE        ((DoIP_ConnectionStateType)1U)
+
+/**
+ * @brief  初始化 DoIP（同时初始化 SoAd/TcpIp）。
+ */
+void DoIP_Init(void);
+
+/**
+ * @brief  周期主函数：连接超时处理与响应重试。
+ */
+void DoIP_MainFunction(void);
+
+/**
+ * @brief  发送诊断响应。
+ * @param  TxPduId    目标连接号（>=DOIP_NUM_CONNECTIONS 时取首个活动连接）。
+ * @param  PduInfoPtr UDS 响应数据。
+ * @return E_OK 表示已发送或已入重试队列。
+ */
+Std_ReturnType DoIP_Transmit(PduIdType TxPduId, const PduInfoType *PduInfoPtr);
+
+/**
+ * @brief  接收一帧 DoIP 报文。
+ * @param  RxPduId    连接号。
+ * @param  PduInfoPtr 完整 DoIP 报文。
+ */
+void DoIP_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+
+/**
+ * @brief  读取车辆公告信息。
+ * @param  vin            输出 VIN（至少 DOIP_VIN_LENGTH 字节）。
+ * @param  logicalAddress 输出本 ECU 逻辑地址。
+ * @return E_OK 表示读取成功。
+ */
+Std_ReturnType DoIP_GetVehicleAnnouncement(uint8 *vin, uint16 *logicalAddress);
+
+/**
+ * @brief  读取连接状态。
+ * @param  connection 连接号。
+ * @param  state      输出状态。
+ * @return E_OK 表示读取成功。
+ */
+Std_ReturnType DoIP_GetConnectionState(uint8 connection,
+                                       DoIP_ConnectionStateType *state);
+
+/**
+ * @brief  读取版本信息。
+ * @param  versioninfo 输出缓冲。
+ */
+void DoIP_GetVersionInfo(Std_VersionInfoType *versioninfo);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DOIP_H */

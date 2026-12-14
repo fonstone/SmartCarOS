@@ -1,0 +1,81 @@
+# SmartCarOs 全功能重建计划
+
+> 依据：随本工程交付的主提示词（Master Prompt · 自包含实现版）。
+> 本文件是 SmartCarOs 工程的唯一进度台账。每完成一个工作包，更新状态与证据。
+
+## 1. 当前工程分析结论（重建前 → 重建后）
+
+| 层 | 重建前 | 重建后 |
+| --- | --- | --- |
+| OS kernel/oo | 任务、调度、资源、事件、Alarm/Counter、中断屏蔽、动态 API、信号量 | 新增 Spinlock、OS-Application 保护/外设 ACL；IOC/ST/RPC/ARTI 仍缺 |
+| OS kernel/std | 上下文切换 | 新增栈哨兵/溢出检测/峰值统计 |
+| OS arch | aarch64、avr8、kalray_k1 | 新增 drivers/{mmu,smmu,mpu,pmp}；cortex-r 提供移植指南，目标端口待验证 |
+| OS common | 编译器宏、类型、配置收集 | 保持可用；cinit 沿用 arch 启动代码 |
+| LIB | 无 | libc(qn_*)、BMC、MemMap 全部完成 |
+| BSW | 无 | 服务/通信/NM/诊断/存储/安全/标定监控全栈完成 |
+
+## 2. 目录决策
+
+保留 ERIKA 派生工程的既有布局（`pkg/`、`mk/`、`doc/`、`contrib/`），避免破坏已可用的 OS 构建；
+新增 `LIB/`、`BSW/`、`tests/`、`cmake/`、`CMakeLists.txt`。仓库根即文档所称的 OS 层根，
+`pkg/kernel`、`pkg/arch`、`pkg/common` 与文档 §3 一一对应。
+
+```
+<repo root>
+├── CMakeLists.txt          SmartCarOs 顶层构建（LIB + BSW + host tests）
+├── SmartCarOs.h            工程版本与产品标识
+├── .gitattributes          LF 归一
+├── mk/  pkg/  doc/  contrib/      OS 层（沿用 ERIKA 约定）
+├── LIB/{libc,bmc,MemMap}
+├── BSW/{Common,services,com,can,lin,eth,nm,diag,nvm,crypto,cal,mcal}
+└── tests/host/             gcc 主机测试
+```
+
+## 3. 命名决策
+
+- 产品名：**SmartCarOs**；构建变量新增 `SMARTCAROS_*`，保留 `ERIKA_FILES`/`OS_EE_*` 兼容别名。
+- 禁止历史监控命名；文档 Phase Q 的监控模块命名为 **`Scm`**（SmartCar Monitor）。
+- OS 前缀保持 `osEE_`/`OsEE_`/`OSEE_`（文档 §2.2 强制）。
+- BSW 前缀按 AUTOSAR：`Com_`、`PduR_`、`NvM_`、`EcuM_`、`BswM_`、`SecOC_`、`CryIf_`、
+  `Xcp_`、`Scm_`、`Det_`、`Dcm_`、`Fee_`、`MemIf_`、`Nm_`。
+- 许可证文本保留原样（GPL 法律要求），另加 NOTICE 说明 SmartCarOs 派生自 ERIKA Enterprise v3。
+
+## 4. 工作包台账
+
+| Phase | 内容 | 状态 |
+| --- | --- | --- |
+| A | LIB：libc(qn_*)、BMC、MemMap | 已完成（gcc 编译通过） |
+| B | 公共类型/编译器/配置/cinit | 部分完成（类型/编译器/配置；cinit 沿用 arch 启动代码） |
+| C | 任务与调度增强 | 沿用现有内核（任务/调度/上下文切换已具备） |
+| D | 中断增强 | 沿用现有 arch 中断实现 |
+| E | Resource/Event/Spinlock/IOC | Resource/Event 已有；Spinlock/IOC 新增 |
+| F | Counter/Alarm/Schedule Table | Counter/Alarm 已有；Schedule Table 新增 |
+| G | 多核 | 多核调度 + StartCore/StartNonAutosarCore/ShutdownAllCores + 跨核 RPC/IPC |
+| H | 内存保护与安全 | `ee_oo_protection.*`（含服务保护 API/可信函数表）、`drivers/mmu`、`drivers/smmu`、`drivers/mpu`、`drivers/pmp`、栈监控 |
+| I | 启动与关机 | 沿用现有 StartOS/ShutdownOS；多核 ShutdownAllCores |
+| J | 扩展与 DFX | 栈监控、时序保护 TP、ARTI/ORTI 事件跟踪、DFX 寄存器/栈转储 |
+| K | BSW 服务层 | 已完成（EcuM/BswM/StbM/Tm/IoHwAb/WdgM/Dfs/Det） |
+| L | BSW 通信栈 | 已完成（PduR/Com/ComM/IpduM/ComXf/CAN/LIN/ETH 全部编译链接） |
+| M | BSW 网络管理 | 已完成（CanNm/Nm/UdpNm/J1939Nm/J1939Rm/OsekNM/LinNm） |
+| N | BSW 诊断栈 | 已完成（Dcm/Dem/FiM/Dlt/J1939Dcm） |
+| O | BSW 存储栈 | 已完成（NvM/MemIf/Fee/Ea/Vbl/Fls/Eep） |
+| P | BSW 安全与加密栈 | 已完成（CryIf/Csm/KeyM/SecOC/Fvm/IdsM/E2E/Crypto） |
+| Q | BSW 标定与监控（Xcp/Scm） | 已完成（Xcp/Scm） |
+| R | 全栈集成与验收 | 编译+链接+规范扫描通过；运行时受本机 Device Guard 限制 |
+
+## 5. 验收方式与结果
+
+本机无 CMake/Make，但有 MinGW gcc 16.1；运行时执行被 Device Guard 拦截。
+因此验收以**编译 + 链接 + 静态扫描**为准，运行时用例可在 WSL/Linux 执行。
+
+| 命令 | 结果 |
+| --- | --- |
+| `tools/build_host.ps1` | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| `tools/check_syntax.ps1` | 80 个 LIB/BSW 源文件，0 失败 |
+| `tools/check_standard.ps1` | 214 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| 全仓命名检索 | 历史监控命名 0 命中 |
+| OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |
+
+运行时验证的说明：`tests/host/test_lib.c` 与 `test_bsw.c` 已覆盖 LIB、Det、Com、
+PduR/Can 链路、ComXf、IpduM、MCAL、StbM/Tm、WdgM、Dem、NvM、Vbl、Dcm、Scm、
+AES-CMAC/E2E；`crypto_selftest.c` 提供独立密码学套件。Device Guard 解除后可直接运行。

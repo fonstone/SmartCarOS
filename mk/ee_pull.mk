@@ -43,16 +43,19 @@
 ## \brief	Pull Rules.
 ##
 ## This makefile contains the list of rules to pull source files in
-## Erika Enterprise project.
+## a SmartCarOs project.
 ##
 ## \author	Giuseppe Serano
 ## \date	2016
 
 ############################################################################
 #
-# Erika base directory
+# SmartCarOs base directory
 #
 ############################################################################
+
+# 兼容别名：构建脚本可使用 SMARTCAROS_FILES 指向工程根目录。
+SMARTCAROS_FILES ?= $(ERIKA_FILES)
 
 ifndef	OS_EE_BASE_DIR
 
@@ -169,13 +172,13 @@ OS_EE_PULL_DEST_DIRS :=	$(OS_EE_PULL_INC_DEST_DIR)	\
 
 all:: make_directories
 	@echo "*****************************************"
-	@echo "* Erika Enterprise Pulled successfully! *"
+	@echo "* SmartCarOs Pulled successfully! *"
 	@echo "*****************************************"
 
 clean::
 	$(QUIET)-$(RM) -f $(OS_EE_PULL_DEST_DIRS)
 	@echo "******************************************"
-	@echo "* Erika Enterprise Removed successfully! *"
+	@echo "* SmartCarOs Removed successfully! *"
 	@echo "******************************************"
 
 make_directories: $(OS_EE_PULL_DEST_DIRS)

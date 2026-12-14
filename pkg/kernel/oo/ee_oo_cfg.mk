@@ -70,10 +70,43 @@ endif
 
 ifeq	($(call iseeopt, OSEE_HAS_COUNTERS), yes)
 EE_SRCS += ee_oo_counter.c
+EE_SRCS += ee_oo_counter_api.c
 endif
 
 ifeq	($(call iseeopt, OSEE_HAS_ALARMS), yes)
 EE_SRCS += ee_oo_alarm.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_SPINLOCKS), yes)
+EE_SRCS += ee_oo_spinlock.c
+EE_SRCS += Bmc.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
+EE_SRCS += ee_oo_protection.c
+else ifeq	($(call iseeopt, OSEE_HAS_SERVICE_PROTECTION), yes)
+EE_SRCS += ee_oo_protection.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_SCHEDULE_TABLES), yes)
+EE_SRCS += ee_oo_schedule_table.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_IOC), yes)
+EE_SRCS += ee_oo_ioc.c
+endif
+
+ifneq	($(call iseeopt, OSEE_SINGLECORE), yes)
+EE_SRCS += ee_oo_multicore.c
+EE_SRCS += ee_oo_rpc.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_TIMING_PROTECTION), yes)
+EE_SRCS += ee_oo_tp.c
+endif
+
+ifeq	($(call iseeopt, OSEE_HAS_ARTI), yes)
+EE_SRCS += ee_oo_trace.c
 endif
 
 endif	# OS_EE_KERNEL_OSEK

@@ -1,0 +1,145 @@
+# SmartCarOs 全功能验收矩阵
+
+> 对照主提示词 §1 功能全集与 §4 Phase A–R 逐项登记。
+> 状态含义：`已实现` = 代码完成且 gcc 编译通过；`已集成` = 与其他模块链路验证；
+> `待补` = 明确缺口。
+
+## A. LIB
+
+| 项 | 文件 | 关键接口 | 状态 |
+| --- | --- | --- | --- |
+| 轻量 libc | `LIB/libc/qn_*.c` | `qn_memcpy/qn_memset/qn_str*/qn_rand` | 已实现 |
+| ARM 汇编对齐 | `LIB/libc/arch/arm/qn_*.S` | `ldmia/stmia` 批量 | 已实现（仅 ARM32 构建启用） |
+| BMC | `LIB/bmc/Bmc.c` + arch inline | Exchange/CAS/Fetch*/Flag*/Fence | 已实现 |
+| MemMap | `LIB/MemMap/Lib_MemMap.h` | START/STOP 分节 + 配对校验 | 已实现 |
+
+## B. 公共类型与配置
+
+| 项 | 文件 | 状态 |
+| --- | --- | --- |
+| AUTOSAR 标准类型 | `BSW/Common/api/Std_Types.h`、`Platform_Types.h` | 已实现 |
+| 编译器抽象 | `BSW/Common/api/Compiler.h`，OS 侧 `pkg/common/compilers/*` | 已实现 |
+| BSW 全局配置 | `BSW/Common/api/Bsw_Config.h` | 已实现 |
+| OS 配置收集 | `pkg/common/cfg/ee_cfg.h` + 生成 `ee_oscfg.h` | 沿用 |
+
+## C–J. OS 内核
+
+| Phase | 能力 | 文件 | 状态 |
+| --- | --- | --- | --- |
+| C | 任务/调度/上下文切换 | `ee_oo_scheduler.c`、`ee_oo_sched_*`、`ee_std_change_context.c` | 已实现（沿用） |
+| D | ISR1/ISR2/中断 API | `pkg/kernel/oo/ee_oo_api_osek.c`、arch 中断 | 已实现（沿用） |
+| E | Resource/Event | `ee_oo_api_osek.c`、`ee_kernel_types.h` | 已实现（沿用） |
+| E | Spinlock | `pkg/kernel/oo/ee_oo_spinlock.*` | 已实现（公开 API Get/Release/Try） |
+| E | IOC | `pkg/kernel/oo/ee_oo_ioc.*` | 已实现（`OSEE_HAS_IOC`，含 IocSend/IocReceive） |
+| F | Counter/Alarm | `ee_oo_counter.c`、`ee_oo_counter_api.c`、`ee_oo_alarm.c` | 已实现（含 Counter 公开 API） |
+| F | Schedule Table | `pkg/kernel/oo/ee_oo_schedule_table.*` | 已实现（公开 API + Counter tick 驱动） |
+| G | 多核 | `ee_oo_sched_global.c`、`ee_oo_multicore.*` | 已实现（StartCore/ShutdownAllCores） |
+| G | 跨核 RPC/IPC | `pkg/kernel/oo/ee_oo_rpc.*` | 已实现（同步/异步队列 + 安全点分发） |
+| H | OS-Application/ACL/保护钩子 | `pkg/kernel/oo/ee_oo_protection.*` | 已实现 |
+| H | 服务保护/Trusted Function | `ee_oo_protection.*` | 已实现（服务保护 API + 可信函数表） |
+| H | MMU | `pkg/drivers/mmu/Mm_Mmu.*` | 已实现 |
+| H | SMMU | `pkg/drivers/smmu/Mm_Smmu.*` | 已实现 |
+| H | MPU/PMP | `pkg/drivers/mpu`、`pkg/drivers/pmp` | 已实现（区域表/使能/应用切换；目标区域配置需集成） |
+| H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现 |
+| I | StartOS/ShutdownOS | `ee_oo_sched_entry_points.c`、`ee_oo_api_osek.c` | 已实现（沿用） |
+| J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（执行/到达/锁定预算） |
+| J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（事件环形缓冲） |
+| J | DFX | `pkg/std/kernel/ee_std_dfx.*`、`Scm`、`Det` | 已实现 |
+
+## K. BSW 服务层
+
+| 模块 | 路径 | 关键接口 | 状态 |
+| --- | --- | --- | --- |
+| Det | `BSW/Common` | `Det_ReportError` | 已实现 |
+| SchM | `BSW/Common` | `SchM_MainFunction`、互斥区 | 已实现 |
+| EcuM | `BSW/services/EcuM` | `EcuM_Init/StartupTwo/GoDown` | 已实现 |
+| BswM | `BSW/services/BswM` | `BswM_RequestMode/MainFunction` | 已实现 |
+| StbM | `BSW/services/StbM` | `StbM_GetCurrentTime/UpdateTime` | 已实现 |
+| Tm | `BSW/services/Tm` | `Tm_GetTime/BusyWait` | 已实现 |
+| IoHwAb | `BSW/services/IoHwAb` | 信号级数字/模拟/PWM | 已实现 |
+| WdgM | `BSW/services/WdgM` | 检查点/Deadline/复位 | 已实现 |
+| Dfs | `BSW/services/Dfs` | 统一 I/O + DFX 计数 | 已实现 |
+
+## L. BSW 通信栈
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| PduR | `BSW/com/PduR` | 已实现 |
+| Com | `BSW/com/Com` | 已实现 |
+| ComM | `BSW/com/ComM` | 已实现 |
+| IpduM | `BSW/com/IpduM` | 已实现 |
+| ComXf | `BSW/com/ComXf` | 已实现 |
+| Can | `BSW/can/Can` | 已实现 |
+| CanIf | `BSW/can/CanIf` | 已实现 |
+| CanSM | `BSW/can/CanSM` | 已实现 |
+| CanTp | `BSW/can/CanTp` | 已实现 |
+| CanTrcv | `BSW/can/CanTrcv` | 已实现 |
+| CanNm | `BSW/can/CanNm` | 已实现 |
+| CanTSyn | `BSW/can/CanTSyn` | 已实现 |
+| J1939Tp | `BSW/can/J1939Tp` | 已实现 |
+| HsTp | `BSW/can/HsTp` | 已实现 |
+| Lin / LinIf / LinSM / LinTp / LinTrcv / LinNm | `BSW/lin/*` | 已实现 |
+| Eth / EthIf / EthSM / EthTSyn / EthFw | `BSW/eth/*` | 已实现 |
+| TcpIp / SoAd / SomeIp / LdCom / Dds / DoIP | `BSW/eth/*` | 已实现 |
+
+## M. 网络管理
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| Nm | `BSW/nm/Nm` | 已实现 |
+| UdpNm | `BSW/nm/UdpNm` | 已实现 |
+| J1939Nm | `BSW/nm/J1939Nm` | 已实现 |
+| J1939Rm | `BSW/nm/J1939Rm` | 已实现 |
+| OsekNM | `BSW/nm/OsekNM` | 已实现 |
+
+## N. 诊断栈
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| Dcm | `BSW/diag/Dcm` | 已实现 |
+| Dem | `BSW/diag/Dem` | 已实现 |
+| FiM | `BSW/diag/FiM` | 已实现 |
+| Dlt | `BSW/diag/Dlt` | 已实现 |
+| J1939Dcm | `BSW/diag/J1939Dcm` | 已实现 |
+
+## O. 存储栈
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| NvM | `BSW/nvm/NvM` | 已实现 |
+| MemIf | `BSW/nvm/MemIf` | 已实现 |
+| Fee | `BSW/nvm/Fee` | 已实现 |
+| Ea | `BSW/nvm/Ea` | 已实现 |
+| Vbl | `BSW/nvm/Vbl` | 已实现 |
+| Fls | `BSW/nvm/Fls` | 已实现 |
+| Eep | `BSW/nvm/Eep` | 已实现 |
+
+## P. 安全与加密栈
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| Crypto | `BSW/crypto/Crypto` | 已实现 |
+| KeyM | `BSW/crypto/KeyM` | 已实现 |
+| CryIf | `BSW/crypto/CryIf` | 已实现 |
+| Csm | `BSW/crypto/Csm` | 已实现 |
+| Fvm | `BSW/crypto/Fvm` | 已实现 |
+| SecOC | `BSW/crypto/SecOC` | 已实现 |
+| IdsM | `BSW/crypto/IdsM` | 已实现 |
+| E2E | `BSW/crypto/E2E` | 已实现 |
+
+## Q. 标定与监控
+
+| 模块 | 路径 | 状态 |
+| --- | --- | --- |
+| Xcp | `BSW/cal/Xcp` | 已实现 |
+| Scm | `BSW/cal/Scm` | 已实现 |
+
+## R. 集成验收
+
+| 项 | 证据 | 状态 |
+| --- | --- | --- |
+| LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
+| 主机测试 | `tests/host/test_lib.c`、`test_bsw.c` | 编译+链接通过；本机 Device Guard 禁止执行 |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（214 文件 0 违规） |
+| 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

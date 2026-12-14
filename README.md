@@ -1,31 +1,102 @@
-<img src="doc/erika3.png" width="400">
+# SmartCarOs
 
-----
+SmartCarOs 是面向车载嵌入式控制器的 AUTOSAR 兼容实时平台：以 ERIKA Enterprise v3
+的 OS 内核为基础，向上补全 **LIB**、**BSW 全栈**、**多核/内存保护/DFX** 能力，
+形成可裁剪、可移植、可观测的一体化工程。
 
-# ERIKA Enterprise v3
+> 历史说明：OS 内核源自 ERIKA Enterprise v3（GPL v2 + linking exception），
+> 许可证与版权声明保持不变，详见 `LICENSE.TXT`、`THIRDPARTY.TXT` 与 `NOTICE.md`。
+> 历史命名已全部清除；监控模块命名为 **Scm**（SmartCar Monitor）。
 
-This is the repository of ERIKA Enterprise v3.
+## 1. 组成
 
-## Introduction
+```
+SmartCarOs
+├── SmartCarOs.h             产品标识与版本
+├── pkg/kernel/oo            AUTOSAR OS 对象层（任务/调度/资源/事件/时间/自旋锁）
+├── pkg/std/kernel           上下文切换、栈监控等可移植支撑
+├── pkg/arch                 aarch64、avr8、kalray_k1
+├── pkg/common               编译器抽象、公共类型、配置收集
+├── pkg/drivers/mmu          AArch64 MMU（4KB granule，三级页表）
+├── pkg/drivers/smmu         SMMUv3（StreamID → STE → CD → 页表）
+├── mk/                      ERIKA make 规则（OS 构建）
+├── LIB/libc                 qn_* 轻量 libc
+├── LIB/bmc                  原子原语（ARM/AArch64/PowerPC/TriCore/通用）
+├── LIB/MemMap               分节宏
+├── BSW/Common               标准类型、编译器抽象、Det、SchM、全局配置
+├── BSW/services             EcuM/BswM/StbM/Tm/IoHwAb/WdgM/Dfs
+├── BSW/com                  PduR/Com/ComM/IpduM/ComXf
+├── BSW/can                  Can/CanIf/CanSM/CanTp/CanTrcv/CanNm/CanTSyn/J1939Tp/HsTp
+├── BSW/lin                  Lin/LinIf/LinSM/LinTp/LinTrcv/LinNm
+├── BSW/eth                  Eth/EthIf/EthSM/EthTSyn/EthFw/TcpIp/SoAd/SomeIp/LdCom/Dds/DoIP
+├── BSW/nm                   Nm/J1939Nm/OsekNM
+├── BSW/diag                 Dcm/Dem/FiM/Dlt/J1939Dcm
+├── BSW/nvm                  NvM/MemIf/Fee/Ea/Vbl/Fls/Eep
+├── BSW/crypto               CryIf/Csm/KeyM/SecOC/Fvm/IdsM/E2E/Crypto
+├── BSW/cal                  Xcp/Scm
+├── BSW/mcal                 Dio/Adc/Spi/Gpt
+├── tests/host               主机单元测试
+└── doc                     架构、重建计划与验收记录
+```
 
-ERIKA Enterprise is a Real-Time Operating System (RTOS) made by [Evidence Srl](http://www.evidence.eu.com).
-It implements the AUTOSAR OS and OSEK/VDX API specification.
-ERIKA Enterprise is used in production in various automotive and white goods
-applications.
+## 2. 构建
 
-## Licensing
+### 2.1 LIB + BSW + 主机测试（CMake）
 
-ERIKA Enterprise v3 is open-source software released under a dual licensing scheme:
-* GPL License (with "any later version" clause) with an additional exception
-for third party materials (please refer to the file LICENSE.txt for further
-information).
-* Linking exception or Commercial licenses are also available <br>(please refer to
-http://www.erika-enterprise.com/index.php/erika3/licensing.html).
+```sh
+cmake -S . -B build -DSMARTCAROS_BUILD_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
 
-## Further information
+### 2.2 仅主机 gcc（无 CMake 环境）
 
-More information about the ERIKA Enterprise RTOS is available at the official
-website: http://www.erika-enterprise.com
+```sh
+gcc -std=c99 -I LIB/libc -I LIB/bmc -c LIB/libc/*.c LIB/bmc/Bmc.c
+gcc -std=c99 -I BSW/Common/api -I LIB/MemMap -I LIB/libc -I LIB/bmc \
+    $(find BSW -path '*/src/*.c') tests/host/test_*.c -o smartcaros_tests
+./smartcaros_tests
+```
 
-Tutorials and board-specific information are available on the official wiki:
-http://www.erika-enterprise.com/wiki/
+### 2.3 OS 内核（ERIKA make）
+
+OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
+目标架构、编译器与 SoC 由 `pkg/arch/<arch>/ee_pull.mk` 选择。
+
+## 3. 裁剪
+
+所有可选对象使用 `OSEE_HAS_*` 门控；BSW 能力开关集中在
+`BSW/Common/api/Bsw_Config.h`（`BSW_CFG_*`）。模块之间无动态内存依赖，
+缓冲与对象均为静态分配。
+
+## 4. 编码规范
+
+统一遵守：
+
+- UTF-8 无 BOM、LF 行尾、4 空格、行宽 ≤ 120、文件末尾单换行。
+- OS 前缀 `osEE_`/`OsEE_`/`OSEE_`；BSW 前缀 `Com_`/`PduR_`/`NvM_`/`EcuM_`/…。
+- 分节：`LIB_START_SEC_CODE`/`LIB_STOP_SEC_CODE` + `Lib_MemMap.h`。
+- 参数错误统一 `Det_ReportError`；BSW 公开 API 返回 `Std_ReturnType`。
+
+详细规则见 `doc/SmartCarOs-Rebuild-Plan.md` 与主提示词编码规范章节。
+
+## 5. 验收状态
+
+| 项 | 结果 |
+| --- | --- |
+| LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
+| BSW 全量编译+链接 | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：80 文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：214 文件，0 违规 |
+| 命名清理 | 全仓无历史监控命名 |
+| 运行时测试 | 本机 Device Guard 禁止执行未签名 exe；可在 WSL/Linux 运行 |
+
+## 6. 已知缺口（诚实登记）
+
+- OS：Cortex-R 目标端口需要交叉工具链/目标板验证；`doc/porting-cortex-r.md`
+  提供完整文件清单、上下文切换/启动/定时器/多核接线步骤。
+- 目标板 HAL：`*_Hal_*` 弱符号需按 SoC 实现（定时器、看门狗、MPU/PMP 区域、
+  核间 IPI）。
+- 运行时：本机 Device Guard 限制执行未签名 exe；可在 WSL/Linux 运行
+  `tests/host` 与 `crypto_selftest`。
+- BSW：Dcm/CanTp/PduR 等为可验证的简化实现，量产需按项目配置扩展。
