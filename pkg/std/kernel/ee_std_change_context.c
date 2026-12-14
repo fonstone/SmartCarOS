@@ -52,6 +52,7 @@
  */
 #include "ee_internal.h"
 
+#if (!defined(OSEE_KERNEL_CHANGE_CONTEXT_FROM_RUNNING_OVERRIDE))
 FUNC(void, OS_CODE)
   osEE_change_context_from_running
 (
@@ -72,6 +73,7 @@ FUNC(void, OS_CODE)
       p_from->hdb.p_scb);
   }
 }
+#endif /* !OSEE_KERNEL_CHANGE_CONTEXT_FROM_RUNNING_OVERRIDE */
 
 FUNC(void, OS_CODE)
   osEE_change_context_from_task_end

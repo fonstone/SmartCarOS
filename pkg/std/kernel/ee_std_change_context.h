@@ -136,6 +136,7 @@ LOCAL_INLINE FUNC(void, OS_CODE)
   osEE_hal_terminate_ctx(p_to_term->p_scb, kernel_cb);
 }
 
+#if (!defined(OSEE_KERNEL_IDLE_TASK_START_OVERRIDE))
 LOCAL_INLINE FUNC(void, OS_CODE)
   osEE_idle_task_start
 (
@@ -145,6 +146,14 @@ LOCAL_INLINE FUNC(void, OS_CODE)
   osEE_hal_save_ctx_and_ready2stacked(p_idle_tdb, p_idle_tdb->hdb.p_scb,
     p_idle_tdb->hdb.p_scb);
 }
+#else
+/* Architecture provides its own Idle start sequence. */
+FUNC(void, OS_CODE)
+  osEE_idle_task_start
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_idle_tdb
+);
+#endif /* !OSEE_KERNEL_IDLE_TASK_START_OVERRIDE */
 
 FUNC(void, OS_CODE)
   osEE_idle_task_terminate

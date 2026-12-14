@@ -111,6 +111,65 @@ FUNC(void, OS_CODE)
   P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
 );
 
+/* Standard task activation wrapper (kernel/std). */
+FUNC(void, OS_CODE)
+  osEE_scheduler_task_restore_status
+(
+  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA)  p_ccb,
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
+);
+
+FUNC(void, OS_CODE)
+  osEE_scheduler_task_prehook
+(
+  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA)  p_ccb,
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
+);
+
+FUNC(void, OS_CODE)
+  osEE_scheduler_task_check_app_restart
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
+);
+
+FUNC(void, OS_CODE)
+  osEE_oo_task_not_terminated
+(
+  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA)  p_ccb,
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_to_term
+);
+
+FUNC(void, OS_CODE)
+  osEE_release_all_m
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb
+);
+
+FUNC(void, OS_CODE)
+  osEE_task_time_start
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb
+);
+
+FUNC(void, OS_CODE)
+  osEE_task_time_stop
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb
+);
+
+FUNC(void, OS_CODE)
+  osEE_curr_task_time_stop
+(
+  void
+);
+
+FUNC(void, OS_CODE)
+  osEE_terminate_activation
+(
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb,
+  VAR(OsEE_kernel_cb, AUTOMATIC)            kernel_cb
+);
+
 FUNC(StatusType, OS_CODE)
   osEE_scheduler_task_activated
 (

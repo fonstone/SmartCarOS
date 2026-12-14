@@ -61,18 +61,6 @@
 #include "ee_oo_trace.h"
 #endif
 
-static FUNC(void, OS_CODE)
-  osEE_scheduler_task_not_terminated
-(
-  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_to_term
-)
-{
-  (void)osEE_begin_primitive();
-
-  osEE_hal_terminate_activation(&p_to_term->hdb,
-    OSEE_KERNEL_TERMINATE_ACTIVATION_CB);
-}
-
 #if (!defined(OSEE_KERNEL_TERMINATE_ACTIVATION_OVERRIDE))
 FUNC(void, OS_CODE)
   osEE_scheduler_task_end
@@ -86,11 +74,7 @@ FUNC(void, OS_CODE)
   p_to = osEE_scheduler_task_terminated(osEE_get_kernel(), osEE_get_curr_core(),
            &p_from);
 
-#if (defined(OSEE_HAS_TIMING_PROTECTION))
-  if (p_from->task_type <= OSEE_TASK_TYPE_EXTENDED) {
-    osEE_tp_task_stop(p_from->tid);
-  }
-#endif
+  osEE_task_time_stop(p_from);
 
 #if (defined(OSEE_HAS_ARTI))
   osEE_trace_record(OSEE_TRACE_TASK_STOP, (uint16_t)p_from->tid, 0U);
@@ -103,109 +87,3 @@ FUNC(void, OS_CODE)
   }
 }
 #endif /* !OSEE_KERNEL_TERMINATE_ACTIVATION_OVERRIDE */
-
-FUNC(void, OS_CODE)
-  osEE_scheduler_task_wrapper_restore
-(
-  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
-)
-{
-#if (defined(OSEE_HAS_PRETASKHOOK)) || (defined(OSEE_SCHEDULER_GLOBAL)) ||\
-    (defined(OSEE_HAS_CONTEXT))
-  CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA) p_cdb = osEE_get_curr_core();
-  CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb = p_cdb->p_ccb;
-#endif /* OSEE_HAS_PRETASKHOOK || OSEE_SCHEDULER_GLOBAL || OSEE_HAS_CONTEXT */
-
-  /* Call PreTaskHook only if I'm scheduling a real TASK not an ISR2 or the
-   * Idle TASK */
-#if (defined(OSEE_HAS_PRETASKHOOK)) || (defined(OSEE_HAS_CONTEXT))
-  if (p_tdb_to->task_type <= OSEE_TASK_TYPE_EXTENDED) {
-#if (defined(OSEE_HAS_PRETASKHOOK))
-    if (p_ccb->p_last_tdb_hook != p_tdb_to) {
-      p_ccb->p_last_tdb_hook = p_tdb_to;
-      osEE_call_pre_task_hook(p_ccb);
-    }
-#endif /* OSEE_HAS_PRETASKHOOK */
-#if (defined(OSEE_HAS_TIMING_PROTECTION))
-    osEE_tp_task_start(p_tdb_to->tid);
-#endif
-#if (defined(OSEE_HAS_ARTI))
-    osEE_trace_record(OSEE_TRACE_TASK_START, (uint16_t)p_tdb_to->tid, 0U);
-#endif
-#if (defined(OSEE_HAS_CONTEXT))
-    p_ccb->os_context = OSEE_TASK_CTX;
-#endif /* OSEE_HAS_CONTEXT */
-  }
-#if (defined(OSEE_HAS_CONTEXT))
-  else if (p_tdb_to->task_type == OSEE_TASK_TYPE_ISR2) {
-    p_ccb->os_context = OSEE_TASK_ISR2_CTX;
-  } else {
-    p_ccb->os_context = OSEE_IDLE_CTX;
-  }
-#endif /* OSEE_HAS_CONTEXT */
-#else
-/* Touch unused parameter */
-(void)p_tdb_to;
-#endif /* OSEE_HAS_PRETASKHOOK || OSEE_HAS_CONTEXT */
-
-#if (defined(OSEE_SCHEDULER_GLOBAL))
-  CONSTP2VAR(OsEE_spin_lock, AUTOMATIC, OS_APPL_DATA)
-    p_lock_to_be_released = p_ccb->p_lock_to_be_released;
-
-  osEE_unlock_kernel();
-
-  if (p_lock_to_be_released != NULL) {
-    osEE_hal_spin_unlock(p_lock_to_be_released);
-    p_ccb->p_lock_to_be_released = NULL;
-  }
-#endif /* OSEE_SCHEDULER_GLOBAL */
-
-  return;
-}
-
-FUNC(void, OS_CODE)
-  osEE_scheduler_task_wrapper_run
-(
-  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)  p_tdb_to
-)
-{
-  CONST(TaskPrio, AUTOMATIC) task_prio = p_tdb_to->p_tcb->current_prio;
-  osEE_scheduler_task_wrapper_restore(p_tdb_to);
-
-  if (task_prio < OSEE_ISR_ALL_PRIO) {
-    /* Set-up IPL at current TASK level in addition to enable IRQ */
-    osEE_hal_set_ipl(task_prio);
-    osEE_hal_enableIRQ();
-  }
-  p_tdb_to->task_func();
-
-  /* Unexpected TASK Function return */
-  osEE_scheduler_task_not_terminated(p_tdb_to);
-}
-
-FUNC(void, OS_CODE)
-  osEE_idle_hook_wrapper
-(
-  void
-)
-{
-  CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA)
-    p_cdb = osEE_get_curr_core();
-#if (defined(OSEE_HAS_AUTOSTART_TASK))
-  /* Schedule Here: Autostart TASKs */
-  CONST(OsEE_reg, AUTOMATIC) flags = osEE_begin_primitive();
-  (void)osEE_scheduler_task_preemption_point(osEE_get_kernel(), p_cdb);
-  osEE_end_primitive(flags);
-#endif /* !OSEE_STARTOS_RETURN && !OSEE_API_DYNAMIC && !OSEE_HAS_AUTOSTART_TASK */
-  while (p_cdb->p_ccb->os_status == OSEE_KERNEL_STARTED) {
-#if (defined(OSEE_HAS_IDLEHOOK)) || (defined(OSEE_API_DYNAMIC))
-    CONST(TaskFunc, AUTOMATIC) p_idle_hook = p_cdb->p_idle_hook;
-    if (p_idle_hook != NULL) {
-      p_idle_hook();
-    }
-#else
-    ; /* Empty Endless Loop */
-#endif /* OSEE_HAS_IDLEHOOK || OSEE_API_DYNAMIC */
-  }
-  osEE_idle_task_terminate(p_cdb->p_idle_task);
-}

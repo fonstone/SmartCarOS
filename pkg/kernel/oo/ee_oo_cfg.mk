@@ -109,4 +109,36 @@ ifeq	($(call iseeopt, OSEE_HAS_ARTI), yes)
 EE_SRCS += ee_oo_trace.c
 endif
 
+# SmartCarOs layered object facade (Appendix A): api -> implement -> oo.
+EE_SRCS += ee_os_task_api.c
+EE_SRCS += ee_os_task_kernel.c
+EE_SRCS += ee_os_scheduler_api.c
+EE_SRCS += ee_os_scheduler_kernel.c
+EE_SRCS += ee_os_irq_api.c
+EE_SRCS += ee_os_irq_kernel.c
+EE_SRCS += ee_os_resource_api.c
+EE_SRCS += ee_os_resource_kernel.c
+EE_SRCS += ee_os_spinlock_api.c
+EE_SRCS += ee_os_spinlock_kernel.c
+EE_SRCS += ee_os_event_api.c
+EE_SRCS += ee_os_event_kernel.c
+EE_SRCS += ee_os_counter_api.c
+EE_SRCS += ee_os_counter_kernel.c
+EE_SRCS += ee_os_alarm_api.c
+EE_SRCS += ee_os_alarm_kernel.c
+EE_SRCS += ee_os_st_api.c
+EE_SRCS += ee_os_st_kernel.c
+EE_SRCS += ee_os_mc_api.c
+EE_SRCS += ee_os_mc_kernel.c
+EE_SRCS += ee_os_ioc_api.c
+EE_SRCS += ee_os_ioc_kernel.c
+EE_SRCS += ee_os_access_and_owner_api.c
+EE_SRCS += ee_os_access_and_owner_kernel.c
+EE_SRCS += ee_os_protection_hook_api.c
+EE_SRCS += ee_os_protection_hook_kernel.c
+EE_SRCS += ee_os_osa_api.c
+EE_SRCS += ee_os_osa_kernel.c
+EE_SRCS += ee_os_start_and_down_api.c
+EE_SRCS += ee_os_start_and_down_kernel.c
+
 endif	# OS_EE_KERNEL_OSEK

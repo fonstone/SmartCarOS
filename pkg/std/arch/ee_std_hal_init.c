@@ -52,6 +52,7 @@
  */
 
 #include "ee_internal.h"
+#include "ee_std_init_stack.h"
 
 #if (defined(OSEE_HAS_SCHEDULE_TABLES))
 #include "ee_oo_schedule_table.h"
@@ -164,6 +165,10 @@ FUNC(OsEE_bool, OS_CODE)
       p_hdb->p_sdb->p_bos       = p_stack;
       p_hdb->p_sdb->stack_size  = stack_size;
       p_hdb->p_scb->p_tos       = p_stack;
+      p_hdb->p_scb->stack_usage = (MemSize)0U;
+
+      /* Fill the freshly allocated stack with the sentinel pattern. */
+      osEE_std_init_stack((OsEE_SDB *)p_hdb->p_sdb, p_hdb->p_scb);
 
       ret_val = OSEE_TRUE;
     } else {
@@ -190,6 +195,11 @@ FUNC(void, OS_CODE_INIT)
   CDB.p_ccb                   = &CCB;
   CDB.p_idle_task             = &tdb_array[OSEE_TASK_ARRAY_SIZE];
   CDB.p_idle_task->task_func  = osEE_idle_hook_wrapper;
+  CCB.p_cdb                   = &CDB;
+  CCB.p_curr_app              = NULL;
+  CCB.p_next                  = NULL;
+  CCB.p_lock                  = 0U;
+  KDB.p_lock                  = 0U;
 #else
   /* TODO */
   /* p_idle_task = (*KDB.tdb_ptr_array)[OSEE_TASK_ARRAY_SIZE + core_id]; */

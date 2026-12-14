@@ -27,6 +27,9 @@
 | Phase | 能力 | 文件 | 状态 |
 | --- | --- | --- | --- |
 | C | 任务/调度/上下文切换 | `ee_oo_scheduler.c`、`ee_oo_sched_*`、`ee_std_change_context.c` | 已实现（沿用） |
+| C | oo 对象分层（附录 A） | `pkg/kernel/oo/ee_os_*`、`ee_kernel.h` CCB 扩展 | 已实现（15 对象 api/kernel/types） |
+| C | std 对象获取/激活包装 | `pkg/std/kernel/ee_std_get_kernel_and_core.h`、`ee_std_activation_cb.*` | 已实现 |
+| C | 栈初始化/监控 | `pkg/std/kernel/ee_std_init_stack.*`、`ee_std_stack_monitoring.*` | 已实现（哨兵/峰值/覆盖宏） |
 | D | ISR1/ISR2/中断 API | `pkg/kernel/oo/ee_oo_api_osek.c`、arch 中断 | 已实现（沿用） |
 | E | Resource/Event | `ee_oo_api_osek.c`、`ee_kernel_types.h` | 已实现（沿用） |
 | E | Spinlock | `pkg/kernel/oo/ee_oo_spinlock.*` | 已实现（公开 API Get/Release/Try） |
@@ -141,5 +144,5 @@
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
 | 主机测试 | `tests/host/test_lib.c`、`test_bsw.c` | 编译+链接通过；本机 Device Guard 禁止执行 |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（214 文件 0 违规） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（311 文件 0 违规） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

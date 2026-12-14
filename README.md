@@ -36,7 +36,7 @@ SmartCarOs
 ├── BSW/cal                  Xcp/Scm
 ├── BSW/mcal                 Dio/Adc/Spi/Gpt
 ├── tests/host               主机单元测试
-└── doc                     架构、重建计划与验收记录
+└── doc                     架构、重建计划、附录 A 实现细节与验收记录
 ```
 
 ## 2. 构建
@@ -87,7 +87,7 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
 | BSW 全量编译+链接 | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | 语法扫描 | `tools/check_syntax.ps1`：80 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：214 文件，0 违规 |
+| 编码规范扫描 | `tools/check_standard.ps1`：311 文件，0 违规 |
 | 命名清理 | 全仓无历史监控命名 |
 | 运行时测试 | 本机 Device Guard 禁止执行未签名 exe；可在 WSL/Linux 运行 |
 

@@ -7,6 +7,8 @@
 
 #if (defined(OSEE_HAS_TIMING_PROTECTION))
 
+#include "ee_kernel.h"
+
 #if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
 #include "ee_oo_protection.h"
 #endif
@@ -118,9 +120,46 @@ void osEE_tp_task_stop(TaskType task)
     }
 }
 
-void osEE_tp_handle_interarrival(TaskType task)
+void osEE_tp_handle_interarrival_task(TaskType task)
 {
     osEE_tp_task_start(task);
+}
+
+void osEE_tp_handle_interarrival(void)
+{
+    OsEE_CDB *p_cdb;
+    OsEE_TDB *p_curr;
+    TaskType task;
+    uint32_t now;
+
+    p_cdb = osEE_get_curr_core();
+    if ((p_cdb == NULL) || (p_cdb->p_ccb == NULL)) {
+        return;
+    }
+    p_curr = p_cdb->p_ccb->p_curr;
+    if (p_curr == NULL) {
+        return;
+    }
+    task = (TaskType)p_curr->tid;
+    if (task >= (TaskType)OSEE_TP_TASK_NUMBER) {
+        return;
+    }
+    /* Normal task execution has already been announced through
+     * osEE_task_time_start().  Only evaluate arrivals for tasks that are
+     * not currently marked active (for example a service called from a
+     * freshly activated context). */
+    if (osEE_tp_state[task].active != 0U) {
+        return;
+    }
+    if ((osEE_tp_config[task].arrival_interval == 0U) ||
+        (osEE_tp_state[task].last_arrival == 0U)) {
+        return;
+    }
+    now = osEE_tp_hal_get_tick();
+    if ((uint32_t)(now - osEE_tp_state[task].last_arrival) <
+        osEE_tp_config[task].arrival_interval) {
+        osEE_tp_report(E_OS_PROTECTION_ARRIVAL);
+    }
 }
 
 StatusType osEE_tp_lock(TaskType task)

@@ -85,6 +85,7 @@ typedef struct OsEE_CTX_tag {
 /* Stack Control Block: contine le informazioni dinamiche relative allo stack */
 typedef struct OsEE_SCB_tag {
   OsEE_CTX      * p_tos; /* Saved Context */
+  MemSize         stack_usage; /* High-water mark (bytes) */
 } OsEE_SCB;
 
 typedef struct OsEE_SDB_tag {

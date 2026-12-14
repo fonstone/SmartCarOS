@@ -59,6 +59,11 @@
 #include "ee_hal_internal.h"
 #include "ee_get_kernel_and_core.h"
 #include "ee_scheduler.h"
+#include "ee_std.h"
+
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+#include "ee_oo_tp.h"
+#endif /* OSEE_HAS_TIMING_PROTECTION */
 
 FUNC(void, OS_CODE)
   osEE_change_context_from_running
@@ -133,6 +138,11 @@ LOCAL_INLINE FUNC(OsEE_reg, OS_CODE)
   void
 )
 {
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+  /* Optional arrival-interval protection check before entering the
+   * architecture critical section. */
+  osEE_tp_handle_interarrival();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
   return osEE_hal_begin_nested_primitive();
 }
 

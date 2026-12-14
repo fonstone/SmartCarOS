@@ -76,6 +76,13 @@
 #define OSEE_HAS_CHECKS
 #endif /* OSEE_EXTENDED_STATUS || OSEE_HAS_SERVICE_PROTECTION */
 
+#if (defined(OSEE_HAS_CURR_APP)) || (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION))
+#ifndef OSEE_HAS_CURR_APP
+#define OSEE_HAS_CURR_APP
+#endif
+#endif /* OSEE_HAS_CURR_APP || memory/service protection */
+
 /* Kernel Callback */
 typedef P2FUNC(void, OS_APPL_DATA, OsEE_kernel_cb) (void);
 /* Byte: the smallest type instantiable */
@@ -86,6 +93,18 @@ typedef VAR(unsigned char, TYPEDEF) OsEE_byte;
 #define OSEE_CORE_MASK_TYPE                       VAR(unsigned char, TYPEDEF)
 #endif /* !OSEE_CORE_MASK_TYPE */
 typedef OSEE_CORE_MASK_TYPE                       CoreMaskType;
+
+/* Forward declarations for per-core / OS-Application runtime state. */
+typedef struct OsEE_App_tag                       OsEE_App;
+struct OsEE_CDB_tag;
+
+/* Spinlock primitive shared by kernel/core locks and AUTOSAR spinlocks.
+ * Single-core configurations still carry the type so that CCB/KDB layouts
+ * and the standard support layer stay identical across configurations. */
+#if (!defined(OSEE_SPIN_LOCK_TYPE))
+typedef volatile uint32_t OsEE_spin_lock;
+#define OSEE_SPIN_LOCK_TYPE OsEE_spin_lock
+#endif
 
 /*[OS_SWS_088] If an OS-Application makes a service call from the wrong
  * context AND is currently not inside a Category 1 ISR the Operating System
@@ -349,9 +368,7 @@ typedef struct OsEE_CCB_tag {
   VAR(OsEE_api_param, TYPEDEF)                  api_param2;
   VAR(OsEE_api_param, TYPEDEF)                  api_param3;
 #endif /* OSEE_USEPARAMETERACCESS */
-#if (defined(OSEE_HAS_CONTEXT))
   VAR(OsEE_os_context, TYPEDEF)                 os_context;
-#endif /* OSEE_HAS_CONTEXT */
 #if (defined(OSEE_HAS_PRETASKHOOK))
   /* Needed to distinguish that PreTaskHook HAVE NOT to be called after an
    * ISR2 that terminate without a TASK rescheduling */
@@ -362,6 +379,12 @@ typedef struct OsEE_CCB_tag {
   VAR(OsEE_byte, TYPEDEF)                       s_isr_all_cnt;
   VAR(OsEE_byte, TYPEDEF)                       s_isr_os_cnt;
   VAR(OsEE_byte, TYPEDEF)                       d_isr_all_cnt;
+  /* SmartCarOs per-core control additions. Kept at the tail to preserve
+   * the layout expected by existing generated configurations. */
+  P2VAR(struct OsEE_CDB_tag, TYPEDEF, OS_APPL_DATA) p_cdb;
+  P2VAR(OsEE_App, TYPEDEF, OS_APPL_DATA)        p_curr_app;
+  P2VAR(struct OsEE_CCB_tag, TYPEDEF, OS_APPL_DATA) p_next;
+  VAR(OsEE_spin_lock, TYPEDEF)                  p_lock;
 } OsEE_CCB;
 
 typedef struct OsEE_CDB_tag {
@@ -437,6 +460,9 @@ typedef struct OsEE_KDB_tag {
   /* TODO: Schedule Tables */
 #endif /* OSEE_HAS_SCHEDULE_TABLES */
 #endif /* OSEE_HAS_COUNTERS */
+  /* Kernel-wide lock used by multicore builds; singlecore inlines compile
+   * the lock helpers down to no-ops. */
+  VAR(OsEE_spin_lock, TYPEDEF)                     p_lock;
 } OSEE_CONST OsEE_KDB;
 
 #if (defined(OSEE_API_EXTENSION))

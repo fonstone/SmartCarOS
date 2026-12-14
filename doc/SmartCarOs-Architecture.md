@@ -87,7 +87,16 @@ NvM_WriteBlock → 标准/立即 job 队列
   重复表），由 Counter tick 驱动，以 `OSEE_HAS_SCHEDULE_TABLES` 门控。
 - `pkg/kernel/oo/ee_oo_ioc.*`：核间通信环形队列（发送/接收/统计/清空），
   以 `OSEE_HAS_IOC` 门控。
-- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、溢出检测、峰值统计。
+- `pkg/std/kernel/ee_std_get_kernel_and_core.h`：KDB/CCB/CDB 获取、内核锁/核锁标准实现。
+- `pkg/std/kernel/ee_std_activation_cb.[ch]`：任务激活包装、未终止任务兜底、Idle 包装。
+- `pkg/std/kernel/ee_std_init_stack.[ch]`：0xA5 哨兵栈初始化与系统栈处理。
+- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、溢出检测、峰值统计（`OsEE_SCB::stack_usage`）。
+- `pkg/std/ee_std.h`：std 收集头，`kernel/oo` 经 `ee_kernel.h` 使用。
+- `pkg/kernel/oo/ee_os_<obj>_{types_api,types_kernel,api,kernel}.*`：
+  对象分层（task/scheduler/irq/resource/spinlock/event/counter/alarm/st/
+  mc/ioc/access_and_owner/protection_hook/osa/start_and_down），
+  统一 `OSEE_WRAP` → `osEE_<Obj>_implement` → `osEE_oo_<Obj>` 调用链。
+- 详细实现与代码骨架见 `doc/SmartCarOs-Appendix-A.md`。
 - `pkg/drivers/mmu`：AArch64 4KB granule，1GB→2MB→4KB 逐级拆分。
 - `pkg/drivers/smmu`：SMMUv3 StreamID→STE→CD→页表，命令/寄存器最小集合。
 

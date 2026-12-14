@@ -49,6 +49,8 @@
 ## \date	2016
 
 EE_SRCS += ee_std_change_context.c
+EE_SRCS += ee_std_activation_cb.c
+EE_SRCS += ee_std_init_stack.c
 EE_SRCS += ee_std_stack_monitoring.c
 EE_SRCS += ee_std_dfx.c
 EE_SRCS += ee_std_mp.c

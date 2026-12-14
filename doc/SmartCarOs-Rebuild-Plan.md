@@ -62,6 +62,7 @@
 | P | BSW 安全与加密栈 | 已完成（CryIf/Csm/KeyM/SecOC/Fvm/IdsM/E2E/Crypto） |
 | Q | BSW 标定与监控（Xcp/Scm） | 已完成（Xcp/Scm） |
 | R | 全栈集成与验收 | 编译+链接+规范扫描通过；运行时受本机 Device Guard 限制 |
+| 4A | 附录 A：arch 与 kernel/{oo,std} 实现细节 | 已完成（std 补齐、oo 对象层、覆盖宏、栈监控与文档） |
 
 ## 5. 验收方式与结果
 
@@ -72,9 +73,10 @@
 | --- | --- |
 | `tools/build_host.ps1` | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | `tools/check_syntax.ps1` | 80 个 LIB/BSW 源文件，0 失败 |
-| `tools/check_standard.ps1` | 214 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| `tools/check_standard.ps1` | 311 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |
+| 附录 A 实现与验证 | `doc/SmartCarOs-Appendix-A.md`；std/oo 新文件单核+多核配置桩语法检查 0 失败 |
 
 运行时验证的说明：`tests/host/test_lib.c` 与 `test_bsw.c` 已覆盖 LIB、Det、Com、
 PduR/Can 链路、ComXf、IpduM、MCAL、StbM/Tm、WdgM、Dem、NvM、Vbl、Dcm、Scm、

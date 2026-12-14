@@ -22,6 +22,7 @@ $files += Get-ChildItem "LIB", "BSW", "tests", "tools" -Recurse -File -Include *
 $files += Get-Item "SmartCarOs.h", "README.md", "NOTICE.md", ".gitattributes"
 $files += Get-ChildItem "pkg/drivers" -Recurse -File -Include *.c, *.h
 $files += Get-ChildItem "pkg/std/kernel" -Recurse -File -Include *.c, *.h
+$files += Get-ChildItem "pkg/kernel/oo" -File -Filter "ee_os_*"
 $files += Get-Item "pkg/kernel/oo/ee_oo_spinlock.c", "pkg/kernel/oo/ee_oo_spinlock.h"
 $files += Get-Item "pkg/kernel/oo/ee_oo_protection.c", "pkg/kernel/oo/ee_oo_protection.h"
 $files += Get-Item "pkg/kernel/oo/ee_oo_schedule_table.c", "pkg/kernel/oo/ee_oo_schedule_table.h"

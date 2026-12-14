@@ -54,8 +54,14 @@ ifneq	($(call iseeopt, OS_EE_2), yes)
 
 OS_EE_PULL_MK_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_kernel_cfg.mk
 
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std.h
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_get_kernel_and_core.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_change_context.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_change_context.c
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_activation_cb.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_activation_cb.c
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_init_stack.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_init_stack.c
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_stack_monitoring.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_stack_monitoring.c
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/std/kernel/ee_std_dfx.h

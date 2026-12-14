@@ -127,7 +127,7 @@ OSEE_STATIC_INLINE OsEE_core_id osEE_get_curr_core_id(void) {
 
 /* Fill Pattern Used for Array Monitoring */
 #if (!defined(OSEE_FILL_PATTERN))
-#define OSEE_FILL_PATTERN 0xA5A5A5A5U
+#define OSEE_FILL_PATTERN ((OsEE_stack)0xA5A5A5A5A5A5A5A5ULL)
 #endif /* !OSEE_FILL_PATTERN */
 
 /* Use Range Designated Initializers */

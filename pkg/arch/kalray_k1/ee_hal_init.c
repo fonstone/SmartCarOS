@@ -52,6 +52,7 @@
  */
 
 #include "ee_internal.h"
+#include "ee_std_init_stack.h"
 #include <assert.h>
 
 #if (defined(OSEE_API_DYNAMIC))
@@ -150,6 +151,8 @@ OsEE_bool osEE_hal_hdb_init ( CoreIdType core_id, OsEE_HDB * p_hdb,
       p_hdb->p_sdb->p_bos       = p_stack;
       p_hdb->p_sdb->stack_size  = stack_size;
       p_hdb->p_scb->p_tos       = p_stack;
+      p_hdb->p_scb->stack_usage = (MemSize)0U;
+      osEE_std_init_stack(p_hdb->p_sdb, p_hdb->p_scb);
 
       ret_val = OSEE_TRUE;
     } else {
@@ -246,6 +249,11 @@ void osEE_os_init (void) {
   CDB.p_ccb                   = &CCB;
   CDB.p_idle_task             = &tdb_array[OSEE_TASK_ARRAY_SIZE];
   CDB.p_idle_task->task_func  = osEE_idle_hook_wrapper;
+  CCB.p_cdb                   = &CDB;
+  CCB.p_curr_app              = NULL;
+  CCB.p_next                  = NULL;
+  CCB.p_lock                  = 0U;
+  KDB.p_lock                  = 0U;
 
   /* Initialize the Task Description & Control Blocks (TDB & TCB) */
   for ( i = 0U; i < OSEE_ARRAY_ELEMENT_COUNT(tdb_array); ++i ) {

@@ -1,10 +1,14 @@
 /**
  * @file    ee_std_stack_monitoring.h
- * @brief   SmartCarOs 软件栈监控：哨兵填充、溢出检测、峰值统计。
+ * @brief   SmartCarOs software stack monitoring: sentinel fill, overflow
+ *          detection and high-water mark (peak) accounting.
  *
- * 栈向下增长，栈底低地址为 p_tos，高地址为 p_bos。初始化时把未使用区
- * 填充 OSEE_FILL_PATTERN；运行期检查栈顶哨兵是否被改写，并从栈顶扫描
- * 第一个非哨兵字得到使用量峰值。
+ * Stacks grow downwards.  p_tos is the low-address overflow boundary and
+ * p_bos is the high-address stack base.  Initialization fills the unused
+ * area with OSEE_FILL_PATTERN; runtime checks verify the stack pointer stays
+ * inside [p_tos, p_bos] and that the guard sentinels were not overwritten.
+ * Scanning the first non-sentinel word from p_tos gives the current usage,
+ * which is accumulated into OsEE_SCB::stack_usage as the peak.
  */
 
 #ifndef OSEE_STD_STACK_MONITORING_H
@@ -14,53 +18,70 @@
 #include "ee_platform_types.h"
 #include "ee_api_types.h"
 #include "ee_hal.h"
+#include "ee_kernel_types.h"
 
 #ifndef OSEE_FILL_PATTERN
-#define OSEE_FILL_PATTERN       ((OsEE_stack)0xA5A5A5A5U)
+#define OSEE_FILL_PATTERN       ((OsEE_stack)0xA5A5A5A5A5A5A5A5ULL)
 #endif
 
-/** @brief 栈检查哨兵字数。 */
+/** @brief Number of guard words checked at the stack boundary. */
 #ifndef OSEE_STACK_CHECK_NUMBER
 #define OSEE_STACK_CHECK_NUMBER 16U
 #endif
 
 /**
- * @brief  用哨兵填充整个栈，并把栈底置 0。
- * @param  p_tos 栈顶（低地址）。
- * @param  p_bos 栈底（高地址）。
+ * @brief  Fill the whole stack with the sentinel and place the boundary
+ *         marker at p_bos.
  */
 void osEE_stack_init(OsEE_stack *p_tos, OsEE_stack *p_bos);
 
 /**
- * @brief  检查栈是否溢出。
- * @param  p_tos 栈顶。
- * @param  p_bos 栈底。
- * @param  sp    当前栈指针。
- * @return OSEE_TRUE 表示溢出。
+ * @brief  Software overflow check (ignores OSEE_STACK_CHECK_OVERFLOW_OVERRIDE).
+ * @return OSEE_TRUE when overflow is detected.
  */
 OsEE_bool osEE_stack_check_overflow(const OsEE_stack *p_tos,
-                                  const OsEE_stack *p_bos,
-                                  const OsEE_stack *sp);
+                                    const OsEE_stack *p_bos,
+                                    const OsEE_stack *sp);
 
-/**
- * @brief  计算当前栈使用量（字节）。
- * @param  p_tos 栈顶。
- * @param  p_bos 栈底。
- * @param  sp    当前栈指针。
- * @return 已使用字节数。
- */
+/** @brief Compatibility helper computing current usage in bytes. */
 MemSize osEE_stack_get_usage(const OsEE_stack *p_tos,
                              const OsEE_stack *p_bos,
                              const OsEE_stack *sp);
 
-/**
- * @brief  更新峰值使用量。
- * @param  p_peak     记录的峰值指针。
- * @param  p_tos      栈顶。
- * @param  p_bos      栈底。
- * @param  sp         当前栈指针。
- */
+/** @brief Update a peak counter from current usage. */
 void osEE_stack_update_peak(MemSize *p_peak, const OsEE_stack *p_tos,
                             const OsEE_stack *p_bos, const OsEE_stack *sp);
+
+/**
+ * @brief  HAL stack overflow hook.
+ *
+ * The default software implementation is weak; an architecture may define
+ * OSEE_STACK_CHECK_OVERFLOW_OVERRIDE and provide a strong implementation
+ * (for example a hardware MPU guard check).
+ */
+OsEE_bool osEE_hal_stack_check_overflow(const OsEE_stack *p_tos,
+                                        const OsEE_stack *p_bos,
+                                        const OsEE_stack *sp);
+
+/**
+ * @brief  HAL stack usage hook.
+ *
+ * Scans the first non-sentinel word starting at the stack boundary.  Weak
+ * default implementation; architectures may provide a faster version.
+ */
+MemSize osEE_hal_get_stack_usage(const OsEE_stack *p_tos,
+                                 const OsEE_stack *p_bos,
+                                 const OsEE_stack *sp);
+
+/**
+ * @brief  Check the current task stack of a core and update p_scb->stack_usage.
+ *
+ * Called by the task activation wrapper after the new task stack is active.
+ * On overflow the common protection/error path is invoked.
+ */
+void osEE_stack_monitoring(OsEE_CCB *p_ccb);
+
+/** @brief Accessor used by DFX/monitoring tools. */
+MemSize osEE_stack_get_peak(const OsEE_SCB *p_scb);
 
 #endif /* OSEE_STD_STACK_MONITORING_H */

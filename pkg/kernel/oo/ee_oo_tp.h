@@ -39,8 +39,11 @@ void osEE_tp_task_start(TaskType task);
 /** @brief 任务结束（检查执行预算）。 */
 void osEE_tp_task_stop(TaskType task);
 
-/** @brief 兼容旧接口：到达间隔检查。 */
-void osEE_tp_handle_interarrival(TaskType task);
+/** @brief 原语入口：检查当前任务的到达间隔预算。 */
+void osEE_tp_handle_interarrival(void);
+
+/** @brief 按任务号执行到达间隔检查（内部/兼容辅助）。 */
+void osEE_tp_handle_interarrival_task(TaskType task);
 
 /** @brief 进入/退出锁定区。 */
 StatusType osEE_tp_lock(TaskType task);

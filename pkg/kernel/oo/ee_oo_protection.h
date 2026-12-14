@@ -87,6 +87,9 @@ void osEE_protection_init(void);
 /** @brief 保护错误统一入口。 */
 StatusType osEE_ar_call_protection_error(StatusType error);
 
+/** @brief 在内存保护下运行任务函数（弱默认实现直接调用）。 */
+void osEE_hal_mp_run_task_func(P2FUNC(void, TYPEDEF, f)(void));
+
 /** @brief 校验当前上下文对对象的访问权限。 */
 OsEE_bool osEE_check_app_object_access(ApplicationType app_id,
                                        OsEE_AccessMask mask);

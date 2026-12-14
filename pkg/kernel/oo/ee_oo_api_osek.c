@@ -431,7 +431,7 @@ FUNC(StatusType, OS_CODE)
     if (p_curr_tcb->p_first_mtx != NULL) {
 #if (!defined(OSEE_SINGLECORE))
     if (p_curr_tcb->p_first_mtx->mtx_type == OSEE_MUTEX_SPINLOCK) {
-      ev = E_OS_SPINLOCK
+      ev = E_OS_SPINLOCK;
     } else
 #endif /* !OSEE_SINGLECORE */
     {
@@ -521,7 +521,7 @@ FUNC(StatusType, OS_CODE)
   if (p_curr_tcb->p_first_mtx != NULL) {
 #if (!defined(OSEE_SINGLECORE))
     if (p_curr_tcb->p_first_mtx->mtx_type == OSEE_MUTEX_SPINLOCK) {
-      ev = E_OS_SPINLOCK
+      ev = E_OS_SPINLOCK;
     } else
 #endif /* !OSEE_SINGLECORE */
     {
@@ -1254,7 +1254,7 @@ FUNC(StatusType, OS_CODE)
   if (p_curr_tcb->p_first_mtx != NULL) {
 #if (!defined(OSEE_SINGLECORE))
     if (p_curr_tcb->p_first_mtx->mtx_type == OSEE_MUTEX_SPINLOCK) {
-      ev = E_OS_SPINLOCK
+      ev = E_OS_SPINLOCK;
     } else
 #endif /* !OSEE_SINGLECORE */
     {
