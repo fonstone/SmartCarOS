@@ -2,9 +2,8 @@
  * @file    EthSM.h
  * @brief   SmartCarOs 以太网状态管理（Ethernet State Manager）。
  *
- * 管理以太网网络的通信状态：NO_COMMUNICATION / STARTUP /
- * FULL_COMMUNICATION / SILENT_COMMUNICATION，并把结果上报 ComM。
- * 网络号与 ComM 通道号一致；多个网络共享控制器时按最高模式仲裁。
+ * 管理以太网网络通信状态（NO/STARTUP/FULL/SILENT）与控制器物理状态
+ * （OFF/PRE_SLEEP/READY/ACTIVE/LINK_DOWN），并把结果上报 ComM。
  */
 
 #ifndef ETHSM_H
@@ -34,45 +33,29 @@ typedef uint8 EthSM_StateType;
 #define ETHSM_STATE_FULL_COMMUNICATION      ((EthSM_StateType)2U)
 #define ETHSM_STATE_SILENT_COMMUNICATION    ((EthSM_StateType)3U)
 
-/**
- * @brief  初始化以太网状态管理（同时初始化 EthIf/Eth）。
- */
+/** @brief 控制器状态。 */
+typedef uint8 EthSM_ControllerStateType;
+#define ETHSM_CTRL_UNINIT                   ((EthSM_ControllerStateType)0U)
+#define ETHSM_CTRL_OFF                      ((EthSM_ControllerStateType)1U)
+#define ETHSM_CTRL_PRE_SLEEP                ((EthSM_ControllerStateType)2U)
+#define ETHSM_CTRL_READY                    ((EthSM_ControllerStateType)3U)
+#define ETHSM_CTRL_ACTIVE                   ((EthSM_ControllerStateType)4U)
+#define ETHSM_CTRL_LINK_DOWN                ((EthSM_ControllerStateType)5U)
+
+/** @brief 初始化以太网状态管理（同时初始化 EthIf/Eth）。 */
 void EthSM_Init(void);
-
-/**
- * @brief  周期主函数：推进状态机、仲裁控制器模式并上报 ComM。
- */
+/** @brief 周期主函数：推进状态机、链路检测、仲裁控制器模式并上报 ComM。 */
 void EthSM_MainFunction(void);
-
-/**
- * @brief  请求网络通信模式。
- * @param  network 网络号（0..ETHSM_NUM_NETWORKS-1）。
- * @param  mode    COMM_NO_COMMUNICATION / COMM_SILENT_COMMUNICATION /
- *                 COMM_FULL_COMMUNICATION。
- * @return E_OK 表示请求已接受。
- */
+/** @brief 请求网络通信模式。 */
 Std_ReturnType EthSM_RequestComMode(uint8 network, ComM_ModeType mode);
-
-/**
- * @brief  读取当前通信模式。
- * @param  network 网络号。
- * @param  mode    输出模式。
- * @return E_OK 表示读取成功。
- */
+/** @brief 读取当前通信模式。 */
 Std_ReturnType EthSM_GetCurrentComMode(uint8 network, ComM_ModeType *mode);
-
-/**
- * @brief  读取网络状态。
- * @param  network 网络号。
- * @param  state   输出状态。
- * @return E_OK 表示读取成功。
- */
+/** @brief 读取网络状态。 */
 Std_ReturnType EthSM_GetState(uint8 network, EthSM_StateType *state);
-
-/**
- * @brief  读取版本信息。
- * @param  versioninfo 输出缓冲。
- */
+/** @brief 读取控制器状态。 */
+Std_ReturnType EthSM_GetControllerState(uint8 controller,
+                                        EthSM_ControllerStateType *state);
+/** @brief 读取版本信息。 */
 void EthSM_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
 #ifdef __cplusplus

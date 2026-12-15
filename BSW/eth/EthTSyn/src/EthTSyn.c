@@ -50,6 +50,9 @@ static uint16 EthTSyn_SyncCounter;
 static uint16 EthTSyn_TimeoutCounter;
 static uint32 EthTSyn_RxFrames;
 static uint32 EthTSyn_RxDropped;
+static uint32 EthTSyn_TxFrames;
+static uint32 EthTSyn_SyncTimeouts;
+static EthTSyn_RoleType EthTSyn_Role;
 static boolean EthTSyn_Synchronized;
 static boolean EthTSyn_Initialized;
 
@@ -209,7 +212,13 @@ static Std_ReturnType EthTSyn_SendSync(void)
     info.SduDataPtr = EthTSyn_TxBuffer;
     info.SduMetaDataPtr = NULL_PTR;
     info.SduLength = ETHTSYN_SYNC_LENGTH;
-    return EthIf_Transmit(ETHTSYN_SYNC_PDU_ID, &info);
+    {
+        Std_ReturnType ret = EthIf_Transmit(ETHTSYN_SYNC_PDU_ID, &info);
+        if (ret == E_OK) {
+            ++EthTSyn_TxFrames;
+        }
+        return ret;
+    }
 }
 
 void EthTSyn_Init(void)
@@ -226,6 +235,9 @@ void EthTSyn_Init(void)
     EthTSyn_TimeoutCounter = 0U;
     EthTSyn_RxFrames = 0UL;
     EthTSyn_RxDropped = 0UL;
+    EthTSyn_TxFrames = 0UL;
+    EthTSyn_SyncTimeouts = 0UL;
+    EthTSyn_Role = ETHTSYN_ROLE_MASTER;
     EthTSyn_Synchronized = FALSE;
     EthTSyn_Initialized = TRUE;
 
@@ -251,14 +263,17 @@ void EthTSyn_MainFunction(void)
         if (EthTSyn_TimeoutCounter >= ETHTSYN_TIMEOUT_CYCLES) {
             /* 失步：保留最后偏移继续推算，但不再宣称已同步。 */
             EthTSyn_Synchronized = FALSE;
+            ++EthTSyn_SyncTimeouts;
         }
         EthTSyn_SyncCounter = 0U;
-    } else {
+    } else if (EthTSyn_Role == ETHTSYN_ROLE_MASTER) {
         ++EthTSyn_SyncCounter;
         if (EthTSyn_SyncCounter >= ETHTSYN_SYNC_INTERVAL) {
             EthTSyn_SyncCounter = 0U;
             (void)EthTSyn_SendSync();
         }
+    } else {
+        EthTSyn_SyncCounter = 0U;
     }
 }
 
@@ -376,6 +391,47 @@ Std_ReturnType EthTSyn_GetTime(uint32 *seconds, uint32 *nanoseconds)
 boolean EthTSyn_IsSynchronized(void)
 {
     return EthTSyn_Synchronized;
+}
+
+Std_ReturnType EthTSyn_SetRole(EthTSyn_RoleType role)
+{
+    if (EthTSyn_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHTSYN, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (role > ETHTSYN_ROLE_SLAVE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHTSYN, BSW_API_SET_MODE,
+                       BSW_E_PARAM_MODE);
+        return E_NOT_OK;
+    }
+    EthTSyn_Role = role;
+    return E_OK;
+}
+
+Std_ReturnType EthTSyn_GetRole(EthTSyn_RoleType *role)
+{
+    if (role == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHTSYN, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *role = EthTSyn_Role;
+    return E_OK;
+}
+
+Std_ReturnType EthTSyn_GetStatistics(EthTSyn_StatisticsType *stats)
+{
+    if (stats == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHTSYN, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    stats->RxFrames = EthTSyn_RxFrames;
+    stats->RxDropped = EthTSyn_RxDropped;
+    stats->TxFrames = EthTSyn_TxFrames;
+    stats->SyncTimeouts = EthTSyn_SyncTimeouts;
+    return E_OK;
 }
 
 void EthTSyn_GetVersionInfo(Std_VersionInfoType *versioninfo)

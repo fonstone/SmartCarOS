@@ -39,6 +39,19 @@ typedef struct EthTSyn_TimeType_tag {
     uint32 Nanoseconds;     /**< 纳秒（0..999999999）。 */
 } EthTSyn_TimeType;
 
+/** @brief gPTP 角色。 */
+typedef uint8 EthTSyn_RoleType;
+#define ETHTSYN_ROLE_MASTER         ((EthTSyn_RoleType)0U)
+#define ETHTSYN_ROLE_SLAVE          ((EthTSyn_RoleType)1U)
+
+/** @brief 时间同步统计。 */
+typedef struct EthTSyn_StatisticsType_tag {
+    uint32 RxFrames;
+    uint32 RxDropped;
+    uint32 TxFrames;
+    uint32 SyncTimeouts;
+} EthTSyn_StatisticsType;
+
 /**
  * @brief  初始化时间同步模块并注册 EthIf 接收处理函数。
  */
@@ -79,6 +92,21 @@ Std_ReturnType EthTSyn_GetTime(uint32 *seconds, uint32 *nanoseconds);
  * @return TRUE 表示已同步。
  */
 boolean EthTSyn_IsSynchronized(void);
+
+/**
+ * @brief  设置 gPTP 角色（Master/Slave）。
+ */
+Std_ReturnType EthTSyn_SetRole(EthTSyn_RoleType role);
+
+/**
+ * @brief  读取 gPTP 角色。
+ */
+Std_ReturnType EthTSyn_GetRole(EthTSyn_RoleType *role);
+
+/**
+ * @brief  读取统计信息。
+ */
+Std_ReturnType EthTSyn_GetStatistics(EthTSyn_StatisticsType *stats);
 
 /**
  * @brief  读取版本信息。

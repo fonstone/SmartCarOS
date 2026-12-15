@@ -1,6 +1,6 @@
 /**
  * @file    Eth.c
- * @brief   Eth 实现：发送环 + 控制器模式 + 接收轮询 + HAL 弱符号。
+ * @brief   Eth 实现：优先级发送环 + 控制器模式/链路 + 接收轮询 + HAL 弱符号。
  */
 
 #include "Eth.h"
@@ -15,8 +15,9 @@
 
 /** @brief 发送环表项。 */
 typedef struct Eth_TxRingEntryType_tag {
-    uint8   Data[ETH_FRAME_SIZE];
+    uint8   Data[ETH_MAX_FRAME_LEN];
     uint16  Length;
+    uint8   Priority;
     boolean Used;
 } Eth_TxRingEntryType;
 
@@ -29,7 +30,7 @@ static uint8 Eth_TxTail[ETH_NUM_CONTROLLER];
 static uint8 Eth_TxCount[ETH_NUM_CONTROLLER];
 static Eth_ModeType Eth_ControllerMode[ETH_NUM_CONTROLLER];
 static Eth_StatisticsType Eth_Statistics[ETH_NUM_CONTROLLER];
-static uint8 Eth_RxBuffer[ETH_FRAME_SIZE];
+static uint8 Eth_RxBuffer[ETH_MAX_FRAME_LEN];
 static boolean Eth_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -68,9 +69,19 @@ ETH_WEAK boolean Eth_Hal_Receive(uint8 controller, uint8 *data, uint16 *len)
     return FALSE;
 }
 
-/**
- * @brief  清空指定控制器的发送环。
- */
+ETH_WEAK boolean Eth_Hal_GetLinkState(uint8 controller)
+{
+    (void)controller;
+    return TRUE;
+}
+
+ETH_WEAK Std_ReturnType Eth_Hal_SetControllerMode(uint8 controller, uint8 mode)
+{
+    (void)controller;
+    (void)mode;
+    return E_OK;
+}
+
 static void Eth_FlushTxRing(uint8 controller)
 {
     uint8 i;
@@ -78,6 +89,7 @@ static void Eth_FlushTxRing(uint8 controller)
     for (i = 0U; i < ETH_TX_RING_SIZE; ++i) {
         Eth_TxRing[controller][i].Used = FALSE;
         Eth_TxRing[controller][i].Length = 0U;
+        Eth_TxRing[controller][i].Priority = 0U;
     }
     Eth_TxHead[controller] = 0U;
     Eth_TxTail[controller] = 0U;
@@ -95,6 +107,9 @@ void Eth_Init(void)
         Eth_Statistics[c].TxDropped = 0UL;
         Eth_Statistics[c].RxFrames = 0UL;
         Eth_Statistics[c].RxDiscarded = 0UL;
+        Eth_Statistics[c].TxBytes = 0UL;
+        Eth_Statistics[c].RxBytes = 0UL;
+        (void)Eth_Hal_SetControllerMode(c, ETH_MODE_ACTIVE);
     }
     Eth_Initialized = TRUE;
 }
@@ -105,9 +120,34 @@ void Eth_DeInit(void)
 
     for (c = 0U; c < ETH_NUM_CONTROLLER; ++c) {
         Eth_FlushTxRing(c);
+        (void)Eth_Hal_SetControllerMode(c, ETH_MODE_DOWN);
         Eth_ControllerMode[c] = ETH_MODE_DOWN;
     }
     Eth_Initialized = FALSE;
+}
+
+/**
+ * @brief  从环中选择优先级最高的待发帧下标。
+ */
+static uint8 Eth_SelectTxIndex(uint8 controller)
+{
+    uint8 i;
+    uint8 count;
+    uint8 idx;
+    uint8 bestIdx = Eth_TxTail[controller];
+    uint8 bestPriority = 0xFFU;
+
+    count = Eth_TxCount[controller];
+    idx = Eth_TxTail[controller];
+    for (i = 0U; i < count; ++i) {
+        if ((Eth_TxRing[controller][idx].Used == TRUE) &&
+            (Eth_TxRing[controller][idx].Priority < bestPriority)) {
+            bestPriority = Eth_TxRing[controller][idx].Priority;
+            bestIdx = idx;
+        }
+        idx = (uint8)((idx + 1U) % ETH_TX_RING_SIZE);
+    }
+    return bestIdx;
 }
 
 void Eth_MainFunction(void)
@@ -115,8 +155,10 @@ void Eth_MainFunction(void)
     uint8 c;
     uint8 burst;
     Eth_TxRingEntryType *entry;
+    uint8 txIdx;
     PduInfoType info;
     uint16 rxLength;
+    boolean linkUp;
 
     if (Eth_Initialized == FALSE) {
         return;
@@ -126,34 +168,40 @@ void Eth_MainFunction(void)
         if (Eth_ControllerMode[c] != ETH_MODE_ACTIVE) {
             continue;
         }
+        linkUp = (Eth_Hal_GetLinkState(c) == TRUE) ? TRUE : FALSE;
 
-        /* 排空发送环：HAL 返回 E_NOT_OK 时保留表项，下周期重试。 */
-        burst = 0U;
-        while ((Eth_TxCount[c] > 0U) && (burst < ETH_TX_BURST)) {
-            entry = &Eth_TxRing[c][Eth_TxTail[c]];
-            if (entry->Used == FALSE) {
-                /* 防御：环状态不一致时强制复位。 */
-                Eth_FlushTxRing(c);
-                break;
+        if (linkUp == TRUE) {
+            burst = 0U;
+            while ((Eth_TxCount[c] > 0U) && (burst < ETH_TX_BURST)) {
+                txIdx = Eth_SelectTxIndex(c);
+                entry = &Eth_TxRing[c][txIdx];
+                if (entry->Used == FALSE) {
+                    Eth_FlushTxRing(c);
+                    break;
+                }
+                if (Eth_Hal_Transmit(c, entry->Data, entry->Length) != E_OK) {
+                    break;
+                }
+                ++Eth_Statistics[c].TxFrames;
+                Eth_Statistics[c].TxBytes += (uint32)entry->Length;
+                entry->Used = FALSE;
+                if (txIdx == Eth_TxTail[c]) {
+                    Eth_TxTail[c] =
+                        (uint8)((Eth_TxTail[c] + 1U) % ETH_TX_RING_SIZE);
+                }
+                --Eth_TxCount[c];
+                ++burst;
             }
-            if (Eth_Hal_Transmit(c, entry->Data, entry->Length) != E_OK) {
-                break;
-            }
-            entry->Used = FALSE;
-            Eth_TxTail[c] = (uint8)((Eth_TxTail[c] + 1U) % ETH_TX_RING_SIZE);
-            --Eth_TxCount[c];
-            ++Eth_Statistics[c].TxFrames;
-            ++burst;
         }
 
-        /* 轮询接收：每次主函数最多上送一帧，避免饿死其它控制器。 */
         rxLength = 0U;
         if (Eth_Hal_Receive(c, Eth_RxBuffer, &rxLength) == TRUE) {
-            if ((rxLength > 0U) && (rxLength <= ETH_FRAME_SIZE)) {
+            if ((rxLength > 0U) && (rxLength <= ETH_MAX_FRAME_LEN)) {
                 info.SduDataPtr = Eth_RxBuffer;
                 info.SduMetaDataPtr = NULL_PTR;
                 info.SduLength = rxLength;
                 ++Eth_Statistics[c].RxFrames;
+                Eth_Statistics[c].RxBytes += (uint32)rxLength;
                 EthIf_RxIndication((PduIdType)c, &info);
             } else {
                 ++Eth_Statistics[c].RxDiscarded;
@@ -162,7 +210,8 @@ void Eth_MainFunction(void)
     }
 }
 
-Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len)
+Std_ReturnType Eth_TransmitWithPriority(uint8 controller, uint8 priority,
+                                        const uint8 *data, uint16 len)
 {
     Eth_TxRingEntryType *entry;
     uint16 i;
@@ -179,9 +228,12 @@ Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len)
         BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_TRANSMIT, BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
-    if ((len == 0U) || (len > ETH_FRAME_SIZE)) {
+    if ((len == 0U) || (len > ETH_MAX_FRAME_LEN)) {
         BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_TRANSMIT, BSW_E_PARAM_LENGTH);
         return E_NOT_OK;
+    }
+    if (priority >= ETH_NUM_PRIORITIES) {
+        priority = (uint8)(ETH_NUM_PRIORITIES - 1U);
     }
     if (Eth_ControllerMode[controller] != ETH_MODE_ACTIVE) {
         return E_NOT_OK;
@@ -196,10 +248,17 @@ Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len)
         entry->Data[i] = data[i];
     }
     entry->Length = len;
+    entry->Priority = priority;
     entry->Used = TRUE;
-    Eth_TxHead[controller] = (uint8)((Eth_TxHead[controller] + 1U) % ETH_TX_RING_SIZE);
+    Eth_TxHead[controller] =
+        (uint8)((Eth_TxHead[controller] + 1U) % ETH_TX_RING_SIZE);
     ++Eth_TxCount[controller];
     return E_OK;
+}
+
+Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len)
+{
+    return Eth_TransmitWithPriority(controller, 0U, data, len);
 }
 
 Std_ReturnType Eth_SetControllerMode(uint8 controller, uint8 mode)
@@ -216,8 +275,12 @@ Std_ReturnType Eth_SetControllerMode(uint8 controller, uint8 mode)
         BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_SET_MODE, BSW_E_PARAM_MODE);
         return E_NOT_OK;
     }
+    if (Eth_Hal_SetControllerMode(controller, mode) != E_OK) {
+        return E_NOT_OK;
+    }
 
-    if ((mode == ETH_MODE_DOWN) && (Eth_ControllerMode[controller] != ETH_MODE_DOWN)) {
+    if ((mode == ETH_MODE_DOWN) &&
+        (Eth_ControllerMode[controller] != ETH_MODE_DOWN)) {
         Eth_Statistics[controller].TxDropped += (uint32)Eth_TxCount[controller];
         Eth_FlushTxRing(controller);
     }
@@ -237,6 +300,17 @@ Std_ReturnType Eth_GetControllerMode(uint8 controller, uint8 *mode)
     }
     *mode = Eth_ControllerMode[controller];
     return E_OK;
+}
+
+boolean Eth_GetLinkState(uint8 controller)
+{
+    if ((Eth_Initialized == FALSE) || (controller >= ETH_NUM_CONTROLLER)) {
+        return FALSE;
+    }
+    if (Eth_ControllerMode[controller] != ETH_MODE_ACTIVE) {
+        return FALSE;
+    }
+    return (Eth_Hal_GetLinkState(controller) == TRUE) ? TRUE : FALSE;
 }
 
 void Eth_GetMacAddr(uint8 controller, uint8 *mac)
@@ -274,7 +348,8 @@ Std_ReturnType Eth_GetStatistics(uint8 controller, Eth_StatisticsType *stats)
 void Eth_GetVersionInfo(Std_VersionInfoType *versioninfo)
 {
     if (versioninfo == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_GET_VERSION_INFO, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_GET_VERSION_INFO,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     versioninfo->vendorID = SMARTCAROS_VENDOR_ID;

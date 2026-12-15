@@ -17,6 +17,47 @@
 #include "ComM.h"
 #include "IpduM.h"
 #include "ComXf.h"
+#include "Eth.h"
+#include "EthSM.h"
+#include "EthTSyn.h"
+
+/* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
+static uint8 Test_EthTxFrame[1600];
+static uint16 Test_EthTxLength;
+static boolean Test_EthLinkUp = TRUE;
+static uint8 Test_EthRxPayload[1600];
+static uint16 Test_EthRxLength;
+static uint32 Test_EthRxCount;
+
+Std_ReturnType Eth_Hal_Transmit(uint8 controller, const uint8 *data, uint16 len)
+{
+    uint16 i;
+
+    (void)controller;
+    Test_EthTxLength = len;
+    for (i = 0U; (i < len) && (i < (uint16)sizeof(Test_EthTxFrame)); ++i) {
+        Test_EthTxFrame[i] = data[i];
+    }
+    return E_OK;
+}
+
+boolean Eth_Hal_GetLinkState(uint8 controller)
+{
+    (void)controller;
+    return Test_EthLinkUp;
+}
+
+static void Test_EthIfRxHandler(PduIdType rxPduId, const PduInfoType *info)
+{
+    uint16 i;
+
+    (void)rxPduId;
+    Test_EthRxLength = (uint16)info->SduLength;
+    for (i = 0U; (i < info->SduLength) && (i < (uint16)sizeof(Test_EthRxPayload)); ++i) {
+        Test_EthRxPayload[i] = info->SduDataPtr[i];
+    }
+    ++Test_EthRxCount;
+}
 
 /**
  * @brief  PduR 多目标分发、路由开关与跨总线网关统计。
@@ -309,6 +350,160 @@ static void test_comxf_transform(void)
 }
 
 /**
+ * @brief  EthIf VLAN 插入/过滤、负载上送与统计。
+ */
+static void test_ethif_vlan_rx_tx(void)
+{
+    PduInfoType info;
+    uint8 payload[4] = { 0xA1U, 0xB2U, 0xC3U, 0xD4U };
+    uint8 dst[6] = { 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U };
+    uint8 frame[32];
+    EthIf_StatisticsType stats;
+
+    TEST_BEGIN("EthIf VLAN TX/RX and payload dispatch");
+
+    Det_Init();
+    Test_EthTxLength = 0U;
+    Test_EthRxCount = 0U;
+    Test_EthRxLength = 0U;
+    EthIf_Init();
+    TEST_ASSERT_EQ(E_OK, EthIf_SetVlanConfig(0U, TRUE, 100U));
+    TEST_ASSERT_EQ(E_OK, EthIf_RegisterRxHandler(1U, Test_EthIfRxHandler));
+
+    info.SduDataPtr = payload;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 4U;
+    TEST_ASSERT_EQ(E_OK, EthIf_TransmitEx(1U, &info, dst, 100U, 3U));
+    Eth_MainFunction();
+    TEST_ASSERT(Test_EthTxLength == 22U);
+    TEST_ASSERT_MEM(dst, Test_EthTxFrame, 6U);
+    TEST_ASSERT_EQ(0x81, Test_EthTxFrame[12]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[13]);
+    TEST_ASSERT_EQ(0x60, Test_EthTxFrame[14]); /* PCP=3, VID=100 高 4 位 */
+    TEST_ASSERT_EQ(0x64, Test_EthTxFrame[15]);
+    TEST_ASSERT_EQ(0x08, Test_EthTxFrame[16]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[17]);
+    TEST_ASSERT_MEM(payload, &Test_EthTxFrame[18], 4U);
+
+    /* 构造带 VLAN 100 的 IPv4 接收帧。 */
+    frame[0] = 0xFFU;
+    frame[1] = 0xFFU;
+    frame[2] = 0xFFU;
+    frame[3] = 0xFFU;
+    frame[4] = 0xFFU;
+    frame[5] = 0xFFU;
+    frame[6] = 0x02U;
+    frame[7] = 0x00U;
+    frame[8] = 0x00U;
+    frame[9] = 0x00U;
+    frame[10] = 0x00U;
+    frame[11] = 0x01U;
+    frame[12] = 0x81U;
+    frame[13] = 0x00U;
+    frame[14] = 0x60U;
+    frame[15] = 0x64U;
+    frame[16] = 0x08U;
+    frame[17] = 0x00U;
+    frame[18] = payload[0];
+    frame[19] = payload[1];
+    frame[20] = payload[2];
+    frame[21] = payload[3];
+    info.SduDataPtr = frame;
+    info.SduLength = 22U;
+    EthIf_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1U, Test_EthRxCount);
+    TEST_ASSERT_EQ(4U, Test_EthRxLength);
+    TEST_ASSERT_MEM(payload, Test_EthRxPayload, 4U);
+
+    /* VLAN 不匹配的帧被丢弃。 */
+    frame[15] = 0xC8U;
+    EthIf_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1U, Test_EthRxCount);
+    TEST_ASSERT_EQ(E_OK, EthIf_GetStatistics(0U, &stats));
+    TEST_ASSERT(stats.RxDropped >= 1UL);
+}
+
+/**
+ * @brief  EthSM 控制器 ACTIVE/LINK_DOWN 切换与链路恢复。
+ */
+static void test_ethsm_link_state(void)
+{
+    EthSM_StateType netState = ETHSM_STATE_NO_COMMUNICATION;
+    EthSM_ControllerStateType ctrlState = ETHSM_CTRL_OFF;
+    uint8 i;
+
+    TEST_BEGIN("EthSM link state machine");
+
+    Test_EthLinkUp = TRUE;
+    EthSM_Init();
+    TEST_ASSERT_EQ(E_OK, EthSM_RequestComMode(3U, COMM_FULL_COMMUNICATION));
+    for (i = 0U; i < 4U; ++i) {
+        EthSM_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, EthSM_GetState(3U, &netState));
+    TEST_ASSERT_EQ(ETHSM_STATE_FULL_COMMUNICATION, netState);
+    TEST_ASSERT_EQ(E_OK, EthSM_GetControllerState(0U, &ctrlState));
+    TEST_ASSERT_EQ(ETHSM_CTRL_ACTIVE, ctrlState);
+
+    Test_EthLinkUp = FALSE;
+    EthSM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, EthSM_GetControllerState(0U, &ctrlState));
+    TEST_ASSERT_EQ(ETHSM_CTRL_LINK_DOWN, ctrlState);
+
+    Test_EthLinkUp = TRUE;
+    EthSM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, EthSM_GetControllerState(0U, &ctrlState));
+    TEST_ASSERT_EQ(ETHSM_CTRL_ACTIVE, ctrlState);
+}
+
+/**
+ * @brief  EthTSyn 角色、同步接收与统计。
+ */
+static void test_ethtsyn_role_sync(void)
+{
+    PduInfoType info;
+    uint8 payload[20];
+    uint32 seconds = 0U;
+    uint32 nanos = 0U;
+    EthTSyn_StatisticsType stats;
+    EthTSyn_RoleType role = ETHTSYN_ROLE_SLAVE;
+
+    TEST_BEGIN("EthTSyn role/statistics/sync");
+
+    Det_Init();
+    EthTSyn_Init();
+    TEST_ASSERT_EQ(E_OK, EthTSyn_SetRole(ETHTSYN_ROLE_SLAVE));
+    TEST_ASSERT_EQ(E_OK, EthTSyn_GetRole(&role));
+    TEST_ASSERT_EQ(ETHTSYN_ROLE_SLAVE, role);
+
+    /* 20 字节同步载荷：Follow_Up(0x02)，时间戳 123456s + 500ns。 */
+    (void)memset(payload, 0, sizeof(payload));
+    payload[0] = 0x02U;
+    payload[2] = 0x00U;
+    payload[3] = 0x07U;
+    payload[4] = 0x00U;
+    payload[5] = 0x00U;
+    payload[6] = 0x00U;
+    payload[7] = 0x01U;
+    payload[8] = 0xE2U;
+    payload[9] = 0x40U;
+    payload[10] = 0x00U;
+    payload[11] = 0x00U;
+    payload[12] = 0x01U;
+    payload[13] = 0xF4U;
+    info.SduDataPtr = payload;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 20U;
+    EthTSyn_RxIndication(0U, &info);
+    TEST_ASSERT(EthTSyn_IsSynchronized() == TRUE);
+    TEST_ASSERT_EQ(E_OK, EthTSyn_GetTime(&seconds, &nanos));
+    TEST_ASSERT_EQ(123456UL, seconds);
+    TEST_ASSERT_EQ(500UL, nanos);
+    TEST_ASSERT_EQ(E_OK, EthTSyn_GetStatistics(&stats));
+    TEST_ASSERT(stats.RxFrames >= 1UL);
+}
+
+/**
  * @brief  通信栈补全测试入口。
  */
 void run_comm_stack_tests(void)
@@ -320,4 +515,7 @@ void run_comm_stack_tests(void)
     test_comm_arbitration_pnc();
     test_ipdum_subpdu();
     test_comxf_transform();
+    test_ethif_vlan_rx_tx();
+    test_ethsm_link_state();
+    test_ethtsyn_role_sync();
 }

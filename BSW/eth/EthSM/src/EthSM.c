@@ -1,6 +1,6 @@
 /**
  * @file    EthSM.c
- * @brief   EthSM 实现：网络状态机 + 控制器模式仲裁 + ComM 上报。
+ * @brief   EthSM 实现：网络状态机 + 控制器状态/链路管理 + ComM 上报。
  */
 
 #include "EthSM.h"
@@ -15,6 +15,7 @@ static ComM_ModeType EthSM_Target[ETHSM_NUM_NETWORKS];
 static ComM_ModeType EthSM_Indicated[ETHSM_NUM_NETWORKS];
 static uint8 EthSM_StartupCounter[ETHSM_NUM_NETWORKS];
 static Eth_ModeType EthSM_ControllerMode[ETHSM_NUM_CONTROLLERS];
+static EthSM_ControllerStateType EthSM_ControllerState[ETHSM_NUM_CONTROLLERS];
 static boolean EthSM_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -25,9 +26,6 @@ static boolean EthSM_Initialized;
 
 /**
  * @brief  网络到控制器的映射。
- *
- * EthIf 的 PDU 全部绑定控制器 0；ComM 又把以太网固定映射到通道 3，
- * 因此主通道 3 与通道 0 都驱动控制器 0，其余通道依次使用其余控制器。
  */
 static uint8 EthSM_ControllerOfNetwork(uint8 network)
 {
@@ -65,13 +63,53 @@ void EthSM_Init(void)
         EthSM_StartupCounter[n] = 0U;
     }
     for (c = 0U; c < ETHSM_NUM_CONTROLLERS; ++c) {
-        /*
-         * Eth 驱动上电默认 ACTIVE；这里记录 DOWN，只有收到通信请求后
-         * 才由状态机显式接管控制器模式，避免上电即关断主机验证链路。
-         */
         EthSM_ControllerMode[c] = ETH_MODE_DOWN;
+        EthSM_ControllerState[c] = ETHSM_CTRL_OFF;
     }
     EthSM_Initialized = TRUE;
+}
+
+/**
+ * @brief  推进某控制器状态（链路轮询 + 模式切换 + Det 上报）。
+ */
+static void EthSM_UpdateController(uint8 c, ComM_ModeType effective)
+{
+    Eth_ModeType requested;
+    boolean linkUp;
+    EthSM_ControllerStateType previous = EthSM_ControllerState[c];
+
+    requested = (effective == COMM_NO_COMMUNICATION) ? ETH_MODE_DOWN
+                                                     : ETH_MODE_ACTIVE;
+
+    if (requested == ETH_MODE_DOWN) {
+        if (EthSM_ControllerMode[c] != ETH_MODE_DOWN) {
+            if (EthIf_SetControllerMode(c, ETH_MODE_DOWN) == E_OK) {
+                EthSM_ControllerMode[c] = ETH_MODE_DOWN;
+            }
+        }
+        EthSM_ControllerState[c] = ETHSM_CTRL_OFF;
+        return;
+    }
+
+    if (EthSM_ControllerMode[c] != ETH_MODE_ACTIVE) {
+        if (EthIf_SetControllerMode(c, ETH_MODE_ACTIVE) == E_OK) {
+            EthSM_ControllerMode[c] = ETH_MODE_ACTIVE;
+            EthSM_ControllerState[c] = ETHSM_CTRL_READY;
+        } else {
+            return;
+        }
+    }
+
+    linkUp = (EthIf_GetLinkState(c) == TRUE) ? TRUE : FALSE;
+    if (linkUp == TRUE) {
+        EthSM_ControllerState[c] = ETHSM_CTRL_ACTIVE;
+    } else {
+        EthSM_ControllerState[c] = ETHSM_CTRL_LINK_DOWN;
+        if (previous != ETHSM_CTRL_LINK_DOWN) {
+            BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_MAIN_FUNCTION,
+                           BSW_E_INTERNAL);
+        }
+    }
 }
 
 void EthSM_MainFunction(void)
@@ -80,7 +118,6 @@ void EthSM_MainFunction(void)
     uint8 c;
     ComM_ModeType mode;
     ComM_ModeType effective;
-    Eth_ModeType requested;
 
     if (EthSM_Initialized == FALSE) {
         return;
@@ -134,7 +171,7 @@ void EthSM_MainFunction(void)
         }
     }
 
-    /* 2. 按控制器仲裁最高模式，仅在变化时驱动 EthIf。 */
+    /* 2. 按控制器仲裁最高模式并推进控制器/链路状态。 */
     for (c = 0U; c < ETHSM_NUM_CONTROLLERS; ++c) {
         effective = COMM_NO_COMMUNICATION;
         for (n = 0U; n < ETHSM_NUM_NETWORKS; ++n) {
@@ -145,14 +182,7 @@ void EthSM_MainFunction(void)
                 }
             }
         }
-
-        requested = (effective == COMM_NO_COMMUNICATION) ? ETH_MODE_DOWN
-                                                         : ETH_MODE_ACTIVE;
-        if (requested != EthSM_ControllerMode[c]) {
-            if (EthIf_SetControllerMode(c, requested) == E_OK) {
-                EthSM_ControllerMode[c] = requested;
-            }
-        }
+        EthSM_UpdateController(c, effective);
     }
 
     /* 3. 模式变化时上报 ComM。 */
@@ -191,7 +221,8 @@ Std_ReturnType EthSM_GetCurrentComMode(uint8 network, ComM_ModeType *mode)
         return E_NOT_OK;
     }
     if (mode == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *mode = EthSM_ComModeOfState(EthSM_State[network]);
@@ -205,17 +236,35 @@ Std_ReturnType EthSM_GetState(uint8 network, EthSM_StateType *state)
         return E_NOT_OK;
     }
     if (state == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *state = EthSM_State[network];
     return E_OK;
 }
 
+Std_ReturnType EthSM_GetControllerState(uint8 controller,
+                                        EthSM_ControllerStateType *state)
+{
+    if (controller >= ETHSM_NUM_CONTROLLERS) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if (state == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *state = EthSM_ControllerState[controller];
+    return E_OK;
+}
+
 void EthSM_GetVersionInfo(Std_VersionInfoType *versioninfo)
 {
     if (versioninfo == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_VERSION_INFO, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_ETHSM, BSW_API_GET_VERSION_INFO,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     versioninfo->vendorID = SMARTCAROS_VENDOR_ID;
