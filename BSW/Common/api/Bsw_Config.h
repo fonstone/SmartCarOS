@@ -113,8 +113,8 @@
 #define BSW_CFG_LIN_MAX_CHANNEL         4U
 #define BSW_CFG_ETH_MAX_CONTROLLER      2U
 #define BSW_CFG_ETHIF_MAX_FRAME         32U
-#define BSW_CFG_SOAD_MAX_SOCKET         8U
-#define BSW_CFG_TCPIP_MAX_SOCKET        8U
+#define BSW_CFG_SOAD_MAX_SOCKET         16U
+#define BSW_CFG_TCPIP_MAX_SOCKET        16U
 #define BSW_CFG_DOIP_MAX_CONNECTION     4U
 #define BSW_CFG_NVM_MAX_BLOCK           32U
 #define BSW_CFG_NVM_JOB_QUEUE_SIZE      16U

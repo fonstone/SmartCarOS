@@ -71,6 +71,8 @@ typedef void (*EthIf_RxHandlerType)(PduIdType RxPduId,
 
 /** @brief 初始化以太网接口层（同时初始化 Eth 驱动）。 */
 void EthIf_Init(void);
+/** @brief 查询是否已初始化。 */
+boolean EthIf_IsInitialized(void);
 /** @brief 反初始化。 */
 void EthIf_DeInit(void);
 

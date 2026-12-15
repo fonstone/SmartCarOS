@@ -110,6 +110,11 @@ void EthIf_Init(void)
     EthIf_Initialized = TRUE;
 }
 
+boolean EthIf_IsInitialized(void)
+{
+    return EthIf_Initialized;
+}
+
 void EthIf_DeInit(void)
 {
     EthIf_Initialized = FALSE;

@@ -20,6 +20,7 @@
 #include "Eth.h"
 #include "EthSM.h"
 #include "EthTSyn.h"
+#include "TcpIp.h"
 
 /* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
 static uint8 Test_EthTxFrame[1600];
@@ -504,6 +505,209 @@ static void test_ethtsyn_role_sync(void)
 }
 
 /**
+ * @brief  TcpIp UDP/ARP/静态 ARP 缓存与挂起报文发送。
+ */
+static void test_tcpip_udp_arp(void)
+{
+    TcpIp_SockIdType sockA = TCPIP_INVALID_SOCKET;
+    TcpIp_SockIdType sockB = TCPIP_INVALID_SOCKET;
+    TcpIp_SockAddrType addrA;
+    TcpIp_SockAddrType addrB;
+    TcpIp_SockAddrType dest;
+    uint8 txData[5] = { 1U, 2U, 3U, 4U, 5U };
+    uint8 rxData[16];
+    uint16 received = 0U;
+    TcpIp_SockAddrType remote;
+    PduInfoType info;
+    uint8 arpReply[28];
+    uint8 peerMac[6] = { 0x02U, 0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU };
+    TcpIp_StatisticsType stats;
+
+    TEST_BEGIN("TcpIp UDP loopback and ARP resolution");
+
+    Det_Init();
+    Test_EthTxLength = 0U;
+    TcpIp_Init();
+    TEST_ASSERT_EQ(E_OK, TcpIp_ResetStatistics());
+
+    /* 本机回环 UDP 收发。 */
+    sockA = TcpIp_Socket(TCPIP_SOCK_UDP, TCPIP_AF_INET);
+    sockB = TcpIp_Socket(TCPIP_SOCK_UDP, TCPIP_AF_INET);
+    TEST_ASSERT(sockA != TCPIP_INVALID_SOCKET);
+    TEST_ASSERT(sockB != TCPIP_INVALID_SOCKET);
+    addrA.addr = TCPIP_LOCAL_IP;
+    addrA.port = 4000U;
+    addrB.addr = 0UL;
+    addrB.port = 5000U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_Bind(sockA, &addrA));
+    TEST_ASSERT_EQ(E_OK, TcpIp_Bind(sockB, &addrB));
+    dest.addr = TCPIP_LOCAL_IP;
+    dest.port = 5000U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_SendTo(sockA, txData, 5U, &dest));
+    TEST_ASSERT_EQ(E_OK, TcpIp_ReceiveFrom(sockB, rxData, sizeof(rxData),
+                                            &received, &remote));
+    TEST_ASSERT_EQ(5U, received);
+    TEST_ASSERT_MEM(txData, rxData, 5U);
+    TEST_ASSERT_EQ(TCPIP_LOCAL_IP, remote.addr);
+    TEST_ASSERT_EQ(4000U, remote.port);
+
+    /* 外部发送：无 ARP 表项时先发 ARP 请求，收到应答后补发 UDP。 */
+    dest.addr = TCPIP_IPV4(192U, 168U, 1U, 20U);
+    dest.port = 9U;
+    Test_EthTxLength = 0U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_SendTo(sockA, txData, 5U, &dest));
+    Eth_MainFunction();
+    TEST_ASSERT(Test_EthTxLength == 42U); /* 14 以太网头 + 28 ARP */
+    TEST_ASSERT_EQ(0x08, Test_EthTxFrame[12]);
+    TEST_ASSERT_EQ(0x06, Test_EthTxFrame[13]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[20]); /* ARP opcode 请求 */
+    TEST_ASSERT_EQ(0x01, Test_EthTxFrame[21]);
+    TEST_ASSERT_EQ(0xC0, Test_EthTxFrame[38]); /* target IP 192.168.1.20 */
+    TEST_ASSERT_EQ(0xA8, Test_EthTxFrame[39]);
+    TEST_ASSERT_EQ(0x01, Test_EthTxFrame[40]);
+    TEST_ASSERT_EQ(0x14, Test_EthTxFrame[41]);
+
+    /* 注入 ARP 应答，触发挂起 IPv4 报文发送。 */
+    (void)memset(arpReply, 0, sizeof(arpReply));
+    arpReply[0] = 0x00U;
+    arpReply[1] = 0x01U;
+    arpReply[2] = 0x08U;
+    arpReply[3] = 0x00U;
+    arpReply[4] = 6U;
+    arpReply[5] = 4U;
+    arpReply[6] = 0x00U;
+    arpReply[7] = 0x02U;
+    (void)memcpy(&arpReply[8], peerMac, 6U);
+    arpReply[14] = 192U;
+    arpReply[15] = 168U;
+    arpReply[16] = 1U;
+    arpReply[17] = 20U;
+    arpReply[18] = 0x02U;
+    arpReply[19] = 0x00U;
+    arpReply[20] = 0x00U;
+    arpReply[21] = 0x00U;
+    arpReply[22] = 0x00U;
+    arpReply[23] = 0x01U;
+    arpReply[24] = 192U;
+    arpReply[25] = 168U;
+    arpReply[26] = 1U;
+    arpReply[27] = 10U;
+    info.SduDataPtr = arpReply;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 28U;
+    Test_EthTxLength = 0U;
+    TcpIp_RxIndication(ETHIF_PDU_ARP, &info);
+    Eth_MainFunction();
+    TEST_ASSERT(Test_EthTxLength == 47U); /* 14 + 20 IP + 8 UDP + 5 data */
+    TEST_ASSERT_MEM(peerMac, Test_EthTxFrame, 6U);
+    TEST_ASSERT_EQ(0x08, Test_EthTxFrame[12]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[13]);
+    TEST_ASSERT_EQ(0x45, Test_EthTxFrame[14]); /* IPv4 IHL=5 */
+    TEST_ASSERT_EQ(17, Test_EthTxFrame[23]);
+    TEST_ASSERT_EQ(0xC0, Test_EthTxFrame[26]); /* 源 IP 192.168.1.10 */
+    TEST_ASSERT_EQ(0xA8, Test_EthTxFrame[27]);
+    TEST_ASSERT_EQ(0x01, Test_EthTxFrame[28]);
+    TEST_ASSERT_EQ(0x0A, Test_EthTxFrame[29]);
+    TEST_ASSERT_EQ(0xC0, Test_EthTxFrame[30]); /* 目的 IP 192.168.1.20 */
+    TEST_ASSERT_EQ(0xA8, Test_EthTxFrame[31]);
+    TEST_ASSERT_EQ(0x01, Test_EthTxFrame[32]);
+    TEST_ASSERT_EQ(0x14, Test_EthTxFrame[33]);
+
+    TEST_ASSERT_EQ(E_OK, TcpIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.ArpRequests >= 1UL);
+    TEST_ASSERT(stats.ArpReplies >= 1UL);
+    TEST_ASSERT(stats.UdpTx >= 2UL);
+    TEST_ASSERT(stats.UdpRx >= 1UL);
+
+    TEST_ASSERT_EQ(E_OK, TcpIp_CloseSocket(sockA));
+    TEST_ASSERT_EQ(E_OK, TcpIp_CloseSocket(sockB));
+}
+
+/**
+ * @brief  TcpIp TCP 连接建立/数据/关闭。
+ */
+static void test_tcpip_tcp_loopback(void)
+{
+    TcpIp_SockIdType server = TCPIP_INVALID_SOCKET;
+    TcpIp_SockIdType client = TCPIP_INVALID_SOCKET;
+    TcpIp_SockAddrType addr;
+    TcpIp_SockAddrType peer;
+    uint8 txData[8] = { 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
+                        0x70U, 0x80U };
+    uint8 rxData[16];
+    uint16 received = 0U;
+    uint8 state = 0U;
+    uint8 i;
+
+    TEST_BEGIN("TcpIp TCP handshake/data/close");
+
+    Det_Init();
+    TcpIp_Init();
+
+    server = TcpIp_Socket(TCPIP_SOCK_TCP, TCPIP_AF_INET);
+    client = TcpIp_Socket(TCPIP_SOCK_TCP, TCPIP_AF_INET);
+    TEST_ASSERT(server != TCPIP_INVALID_SOCKET);
+    TEST_ASSERT(client != TCPIP_INVALID_SOCKET);
+
+    addr.addr = TCPIP_LOCAL_IP;
+    addr.port = 6000U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_Bind(server, &addr));
+    TEST_ASSERT_EQ(E_OK, TcpIp_TcpListen(server));
+    addr.addr = TCPIP_LOCAL_IP;
+    addr.port = 6001U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_Bind(client, &addr));
+
+    peer.addr = TCPIP_LOCAL_IP;
+    peer.port = 6000U;
+    TEST_ASSERT_EQ(E_OK, TcpIp_Connect(client, &peer));
+    for (i = 0U; i < 4U; ++i) {
+        TcpIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, TcpIp_GetSocketState(client, &state));
+    TEST_ASSERT_EQ(TCPIP_SOCKET_STATE_ESTABLISHED, state);
+    TEST_ASSERT_EQ(E_OK, TcpIp_GetSocketState(server, &state));
+    TEST_ASSERT_EQ(TCPIP_SOCKET_STATE_ESTABLISHED, state);
+
+    /* 客户端发送，服务端接收。 */
+    TEST_ASSERT_EQ(E_OK, TcpIp_Send(client, txData, 8U));
+    for (i = 0U; i < 4U; ++i) {
+        TcpIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, TcpIp_ReceiveFrom(server, rxData, sizeof(rxData),
+                                           &received, &peer));
+    TEST_ASSERT_EQ(8U, received);
+    TEST_ASSERT_MEM(txData, rxData, 8U);
+    TEST_ASSERT_EQ(6001U, peer.port);
+
+    /* 服务端回发，客户端接收。 */
+    txData[0] = 0xAAU;
+    TEST_ASSERT_EQ(E_OK, TcpIp_Send(server, txData, 8U));
+    for (i = 0U; i < 4U; ++i) {
+        TcpIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, TcpIp_ReceiveFrom(client, rxData, sizeof(rxData),
+                                           &received, &peer));
+    TEST_ASSERT_EQ(8U, received);
+    TEST_ASSERT_EQ(0xAAU, rxData[0]);
+    TEST_ASSERT_EQ(6000U, peer.port);
+
+    /* 主动关闭：发送 FIN；被动端进入 CLOSE_WAIT 并关闭后，主动端进入 TIME_WAIT。 */
+    TEST_ASSERT_EQ(E_OK, TcpIp_TcpClose(client));
+    for (i = 0U; i < 4U; ++i) {
+        TcpIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, TcpIp_GetSocketState(server, &state));
+    TEST_ASSERT_EQ(TCPIP_SOCKET_STATE_CLOSE_WAIT, state);
+    TEST_ASSERT_EQ(E_OK, TcpIp_CloseSocket(server));
+    for (i = 0U; i < 12U; ++i) {
+        TcpIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, TcpIp_GetSocketState(client, &state));
+    TEST_ASSERT((state == TCPIP_SOCKET_STATE_CLOSED) ||
+                (state == TCPIP_SOCKET_STATE_TIME_WAIT));
+}
+
+/**
  * @brief  通信栈补全测试入口。
  */
 void run_comm_stack_tests(void)
@@ -518,4 +722,6 @@ void run_comm_stack_tests(void)
     test_ethif_vlan_rx_tx();
     test_ethsm_link_state();
     test_ethtsyn_role_sync();
+    test_tcpip_udp_arp();
+    test_tcpip_tcp_loopback();
 }

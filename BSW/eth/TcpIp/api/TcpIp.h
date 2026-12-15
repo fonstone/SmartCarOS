@@ -2,16 +2,15 @@
  * @file    TcpIp.h
  * @brief   SmartCarOs TCP/IP 协议栈（Socket 抽象）。
  *
- * 管理 8 个传输层套接字（TCP/UDP），每个套接字维护 4 × 256 字节
- * 发送/接收队列。主机构建默认开启回环：主函数把待发送段搬回接收队列，
- * 便于在没有网卡的情况下验证上层协议。目标板关闭回环并实现
- * TcpIp_Hal_Transmit。
+ * 轻量静态 IPv4/ARP/UDP/ICMP/TCP 协议实现：零动态内存，支持旧版
+ * OpenSocket/Send/Receive 回环接口与 AUTOSAR 风格 Socket/Bind/SendTo/Connect。
  */
 
 #ifndef TCPIP_H
 #define TCPIP_H
 
 #include "Std_Types.h"
+#include "ComStack_Types.h"
 #include "Bsw_Config.h"
 
 #ifdef __cplusplus
@@ -21,86 +20,169 @@ extern "C" {
 /** @brief 套接字数量。 */
 #define TCPIP_NUM_SOCKETS           ((uint8)BSW_CFG_TCPIP_MAX_SOCKET)
 /** @brief 每个方向队列深度。 */
-#define TCPIP_SOCKET_QUEUE_DEPTH    ((uint8)4U)
-/** @brief 单个报文最大长度。 */
+#define TCPIP_SOCKET_QUEUE_DEPTH    ((uint8)8U)
+/** @brief 单个报文最大长度（TCP 分段/旧接口单段上限）。 */
 #define TCPIP_SOCKET_BUFFER_SIZE    ((uint16)256U)
+/** @brief 套接字标识。 */
+typedef uint16 TcpIp_SockIdType;
+
 /** @brief 无效套接字号。 */
 #define TCPIP_INVALID_SOCKET        ((uint16)0xFFFFU)
+/** @brief IPv4 MTU。 */
+#define TCPIP_MTU                   ((uint16)1500U)
+/** @brief ARP 缓存大小与老化周期。 */
+#define TCPIP_ARP_CACHE_SIZE        ((uint8)8U)
+#define TCPIP_ARP_AGING_CYCLES      ((uint16)600U)
+#define TCPIP_ARP_PENDING_COUNT     ((uint8)4U)
+/** @brief TCP 重传定时周期数与上限。 */
+#define TCPIP_TCP_RETRANS_CYCLES    ((uint16)50U)
+#define TCPIP_TCP_MAX_RETRANS       ((uint8)5U)
+#define TCPIP_TIME_WAIT_CYCLES      ((uint8)5U)
 
 /**
- * @brief 回环开关：1 = 发送段回环到本套接字接收队列（主机验证）；
- *        0 = 调用 TcpIp_Hal_Transmit 交给真实网络。
+ * @brief 回环开关：1 = 保留旧 OpenSocket 回环兼容；0 = 仅走真实网络。
  */
 #ifndef TCPIP_LOOPBACK_ENABLE
 #define TCPIP_LOOPBACK_ENABLE       1
 #endif
+
+/** @brief 默认本机 IPv4 配置（网络字节序数值）。 */
+#define TCPIP_IPV4(a, b, c, d) \
+    ((((uint32)(a)) << 24U) | (((uint32)(b)) << 16U) | \
+     (((uint32)(c)) << 8U) | ((uint32)(d)))
+#define TCPIP_LOCAL_IP              TCPIP_IPV4(192U, 168U, 1U, 10U)
+#define TCPIP_LOCAL_NETMASK         TCPIP_IPV4(255U, 255U, 255U, 0U)
+#define TCPIP_GATEWAY_IP            TCPIP_IPV4(192U, 168U, 1U, 1U)
+#define TCPIP_BROADCAST_IP          TCPIP_IPV4(255U, 255U, 255U, 255U)
 
 /** @brief 传输层协议（IANA 协议号）。 */
 typedef uint8 TcpIp_ProtocolType;
 #define TCPIP_PROTOCOL_TCP          ((TcpIp_ProtocolType)6U)
 #define TCPIP_PROTOCOL_UDP          ((TcpIp_ProtocolType)17U)
 
+/** @brief AUTOSAR 套接字类型。 */
+typedef uint8 TcpIp_SockType;
+#define TCPIP_SOCK_UDP              ((TcpIp_SockType)0U)
+#define TCPIP_SOCK_TCP              ((TcpIp_SockType)1U)
+#define TCPIP_SOCK_RAW              ((TcpIp_SockType)2U)
+
+/** @brief 地址域。 */
+typedef uint8 TcpIp_DomainType;
+#define TCPIP_AF_INET               ((TcpIp_DomainType)0U)
+#define TCPIP_AF_INET6              ((TcpIp_DomainType)1U)
+
+/** @brief 套接字地址（IPv4 网络字节序数值 + 主机序端口）。 */
+typedef struct TcpIp_SockAddrType_tag {
+    uint32 addr;
+    uint16 port;
+} TcpIp_SockAddrType;
+
 /** @brief 套接字状态。 */
 typedef uint8 TcpIp_SocketStateType;
-#define TCPIP_SOCKET_STATE_CLOSED   ((TcpIp_SocketStateType)0U)
-#define TCPIP_SOCKET_STATE_OPEN     ((TcpIp_SocketStateType)1U)
+#define TCPIP_SOCKET_STATE_CLOSED       ((TcpIp_SocketStateType)0U)
+#define TCPIP_SOCKET_STATE_OPEN         ((TcpIp_SocketStateType)1U)
+#define TCPIP_SOCKET_STATE_BOUND        ((TcpIp_SocketStateType)2U)
+#define TCPIP_SOCKET_STATE_LISTEN       ((TcpIp_SocketStateType)3U)
+#define TCPIP_SOCKET_STATE_SYN_SENT     ((TcpIp_SocketStateType)4U)
+#define TCPIP_SOCKET_STATE_SYN_RECEIVED ((TcpIp_SocketStateType)5U)
+#define TCPIP_SOCKET_STATE_ESTABLISHED  ((TcpIp_SocketStateType)6U)
+#define TCPIP_SOCKET_STATE_FIN_WAIT_1   ((TcpIp_SocketStateType)7U)
+#define TCPIP_SOCKET_STATE_FIN_WAIT_2   ((TcpIp_SocketStateType)8U)
+#define TCPIP_SOCKET_STATE_CLOSE_WAIT   ((TcpIp_SocketStateType)9U)
+#define TCPIP_SOCKET_STATE_CLOSING      ((TcpIp_SocketStateType)10U)
+#define TCPIP_SOCKET_STATE_LAST_ACK     ((TcpIp_SocketStateType)11U)
+#define TCPIP_SOCKET_STATE_TIME_WAIT    ((TcpIp_SocketStateType)12U)
 
-/**
- * @brief  初始化 TCP/IP 栈，关闭所有套接字。
- */
+/** @brief 套接字事件。 */
+typedef uint8 TcpIp_SocketEventType;
+#define TCPIP_EVENT_CONNECTED           ((TcpIp_SocketEventType)1U)
+#define TCPIP_EVENT_CLOSED              ((TcpIp_SocketEventType)2U)
+#define TCPIP_EVENT_RX                  ((TcpIp_SocketEventType)3U)
+#define TCPIP_EVENT_ERROR               ((TcpIp_SocketEventType)4U)
+
+/** @brief 套接字事件回调原型。 */
+typedef void (*TcpIp_SocketCallbackType)(TcpIp_SockIdType sockId,
+                                         TcpIp_SocketEventType event);
+
+/** @brief 协议栈统计。 */
+typedef struct TcpIp_StatisticsType_tag {
+    uint32 ArpRequests;
+    uint32 ArpReplies;
+    uint32 ArpMisses;
+    uint32 IpRx;
+    uint32 IpDropped;
+    uint32 UdpTx;
+    uint32 UdpRx;
+    uint32 TcpTx;
+    uint32 TcpRx;
+    uint32 TcpRetrans;
+    uint32 IcmpEcho;
+} TcpIp_StatisticsType;
+
+/** @brief 初始化 TCP/IP 栈。 */
 void TcpIp_Init(void);
-
-/**
- * @brief  周期主函数：推进发送队列（回环或交给 HAL）。
- */
+/** @brief 反初始化 TCP/IP 栈。 */
+void TcpIp_DeInit(void);
+/** @brief 周期主函数：推进发送、重传、ARP 老化与超时。 */
 void TcpIp_MainFunction(void);
 
-/**
- * @brief  打开一个套接字。
- * @param  sockId   输出套接字号（0..TCPIP_NUM_SOCKETS-1）。
- * @param  protocol TCPIP_PROTOCOL_TCP 或 TCPIP_PROTOCOL_UDP。
- * @param  port     本地端口（非 0）。
- * @return E_OK 表示打开成功。
- */
+/** @brief 旧接口：打开回环套接字。 */
 Std_ReturnType TcpIp_OpenSocket(uint16 *sockId, uint8 protocol, uint16 port);
-
-/**
- * @brief  关闭套接字并清空队列。
- * @param  sockId 套接字号。
- * @return E_OK 表示关闭成功。
- */
+/** @brief 关闭套接字（兼容旧接口与新套接字）。 */
 Std_ReturnType TcpIp_CloseSocket(uint16 sockId);
-
-/**
- * @brief  发送一段数据（入发送队列）。
- * @param  sockId 套接字号。
- * @param  data   数据。
- * @param  len    长度（1..TCPIP_SOCKET_BUFFER_SIZE）。
- * @return E_OK 表示已入队。
- */
+/** @brief 发送数据（旧接口/新 TCP 套接字）。 */
 Std_ReturnType TcpIp_Send(uint16 sockId, const uint8 *data, uint16 len);
-
-/**
- * @brief  从接收队列取一段数据。
- * @param  sockId    套接字号。
- * @param  data      输出缓冲。
- * @param  capacity  缓冲容量。
- * @param  received  输出实际长度（无数据时为 0）。
- * @return E_OK 表示调用成功（received 可能为 0）。
- */
+/** @brief 接收数据（不返回远端地址）。 */
 Std_ReturnType TcpIp_Receive(uint16 sockId, uint8 *data, uint16 capacity,
                              uint16 *received);
+/** @brief 接收数据并返回远端地址（UDP 支持）。 */
+Std_ReturnType TcpIp_ReceiveFrom(TcpIp_SockIdType sockId, uint8 *data,
+                                 uint16 capacity, uint16 *received,
+                                 TcpIp_SockAddrType *pRemoteAddr);
 
-/**
- * @brief  HAL：把一段数据发到网络（弱符号，默认成功）。
- * @return E_OK 表示硬件已接收。
- */
+/** @brief AUTOSAR 风格创建套接字。 */
+TcpIp_SockIdType TcpIp_Socket(TcpIp_SockType type, uint8 domain);
+/** @brief 绑定本地地址/端口。 */
+Std_ReturnType TcpIp_Bind(TcpIp_SockIdType sockId,
+                          const TcpIp_SockAddrType *pAddr);
+/** @brief UDP 发送到目标地址。 */
+Std_ReturnType TcpIp_SendTo(TcpIp_SockIdType sockId, const uint8 *pData,
+                            uint16 len,
+                            const TcpIp_SockAddrType *pDestAddr);
+/** @brief TCP 主动连接。 */
+Std_ReturnType TcpIp_Connect(TcpIp_SockIdType sockId,
+                             const TcpIp_SockAddrType *pServerAddr);
+/** @brief TCP 服务端监听。 */
+Std_ReturnType TcpIp_TcpListen(TcpIp_SockIdType sockId);
+/** @brief TCP 发送（可分段）。 */
+Std_ReturnType TcpIp_TcpTransmit(TcpIp_SockIdType sockId, const uint8 *pData,
+                                 uint16 len);
+/** @brief TCP 主动关闭（发送 FIN）。 */
+Std_ReturnType TcpIp_TcpClose(TcpIp_SockIdType sockId);
+/** @brief 读取套接字状态。 */
+Std_ReturnType TcpIp_GetSocketState(TcpIp_SockIdType sockId, uint8 *state);
+/** @brief 注册套接字事件回调（NULL 注销）。 */
+Std_ReturnType TcpIp_RegisterSocketCallback(TcpIp_SockIdType sockId,
+                                            TcpIp_SocketCallbackType callback);
+
+/** @brief 接收来自 EthIf 的 IPv4/ARP 负载（PduId 为 EthIf PDU 号）。 */
+void TcpIp_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+
+/** @brief 添加静态 ARP 表项。 */
+Std_ReturnType TcpIp_AddStaticArpEntry(uint32 ipAddr, const uint8 *macAddr);
+/** @brief 配置/读取本机 IPv4 参数。 */
+Std_ReturnType TcpIp_SetLocalIpConfig(uint32 localIp, uint32 netmask,
+                                      uint32 gatewayIp);
+Std_ReturnType TcpIp_GetLocalIpConfig(uint32 *localIp, uint32 *netmask,
+                                      uint32 *gatewayIp);
+/** @brief 读取/清零统计。 */
+Std_ReturnType TcpIp_GetStatistics(TcpIp_StatisticsType *stats);
+Std_ReturnType TcpIp_ResetStatistics(void);
+
+/** @brief HAL：旧接口回环关闭时把数据发到网络（弱符号）。 */
 Std_ReturnType TcpIp_Hal_Transmit(uint16 sockId, const uint8 *data, uint16 len);
 
-/**
- * @brief  读取版本信息。
- * @param  versioninfo 输出缓冲。
- */
+/** @brief 读取版本信息。 */
 void TcpIp_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
 #ifdef __cplusplus
