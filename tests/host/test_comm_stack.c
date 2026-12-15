@@ -22,6 +22,8 @@
 #include "EthTSyn.h"
 #include "TcpIp.h"
 #include "SoAd.h"
+#include "SomeIp.h"
+#include "SomeIpNm.h"
 
 /* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
 static uint8 Test_EthTxFrame[1600];
@@ -793,6 +795,299 @@ static void test_soad_routing_filter_reconnect(void)
     TEST_ASSERT(stats.Reconnects >= 1UL);
 }
 
+static uint8 Test_SomeIpRespPayload[64];
+static uint16 Test_SomeIpRespLength;
+static uint32 Test_SomeIpRespCount;
+
+static Std_ReturnType Test_SomeIpMethodHandler(
+    const SomeIp_MessageHeaderType *header,
+    const uint8 *requestPayload, uint16 requestLen,
+    uint8 *responsePayload, uint16 responseCapacity, uint16 *responseLen)
+{
+    uint16 i;
+
+    (void)header;
+    if ((requestLen == 0U) || (requestLen > responseCapacity)) {
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < requestLen; ++i) {
+        responsePayload[i] = requestPayload[requestLen - 1U - i];
+    }
+    *responseLen = requestLen;
+    return E_OK;
+}
+
+static void Test_SomeIpResponseHandler(const SomeIp_MessageHeaderType *header,
+                                       const uint8 *payload, uint16 payloadLen)
+{
+    uint16 i;
+
+    (void)header;
+    for (i = 0U; (i < payloadLen) && (i < 64U); ++i) {
+        Test_SomeIpRespPayload[i] = payload[i];
+    }
+    Test_SomeIpRespLength = payloadLen;
+    ++Test_SomeIpRespCount;
+}
+
+static void Test_WriteBe16(uint8 *buffer, uint16 value)
+{
+    buffer[0] = (uint8)(value >> 8U);
+    buffer[1] = (uint8)(value & 0xFFU);
+}
+
+static void Test_WriteBe24(uint8 *buffer, uint32 value)
+{
+    buffer[0] = (uint8)((value >> 16U) & 0xFFU);
+    buffer[1] = (uint8)((value >> 8U) & 0xFFU);
+    buffer[2] = (uint8)(value & 0xFFU);
+}
+
+static void Test_WriteBe32(uint8 *buffer, uint32 value)
+{
+    buffer[0] = (uint8)((value >> 24U) & 0xFFU);
+    buffer[1] = (uint8)((value >> 16U) & 0xFFU);
+    buffer[2] = (uint8)((value >> 8U) & 0xFFU);
+    buffer[3] = (uint8)(value & 0xFFU);
+}
+
+/**
+ * @brief  构造一个包含单 Entry + IPv4 Endpoint Option 的 SD 帧。
+ */
+static uint16 Test_BuildSdFrame(uint8 *frame, uint8 entryType,
+                                uint16 serviceId, uint16 instanceId,
+                                uint8 majorVersion, uint32 ttl,
+                                uint16 eventgroupId, uint32 ipAddr,
+                                uint16 port)
+{
+    uint8 *sd = &frame[SOMEIP_HEADER_LENGTH];
+    uint8 *entry;
+    uint8 *option;
+    uint16 total;
+
+    Test_WriteBe16(&frame[0], SOMEIP_SD_SERVICE_ID);
+    Test_WriteBe16(&frame[2], SOMEIP_SD_METHOD_ID);
+    /* payload = flags4 + entriesLen4 + entry16 + optionsLen4 + option12 */
+    Test_WriteBe32(&frame[4], 8UL + 40UL);
+    Test_WriteBe16(&frame[8], 0U);
+    Test_WriteBe16(&frame[10], 1U);
+    frame[12] = SOMEIP_PROTOCOL_VERSION;
+    frame[13] = SOMEIP_INTERFACE_VERSION;
+    frame[14] = SOMEIP_MSG_NOTIFICATION;
+    frame[15] = SOMEIP_RET_OK;
+
+    sd[0] = 0xC0U;
+    sd[1] = 0U;
+    sd[2] = 0U;
+    sd[3] = 0U;
+    Test_WriteBe32(&sd[4], 16UL);
+    entry = &sd[8];
+    entry[0] = entryType;
+    entry[1] = 0U;
+    entry[2] = 0U;
+    entry[3] = 1U;
+    Test_WriteBe16(&entry[4], serviceId);
+    Test_WriteBe16(&entry[6], instanceId);
+    entry[8] = majorVersion;
+    Test_WriteBe24(&entry[9], ttl);
+    if ((entryType == 0x06U) || (entryType == 0x07U) ||
+        (entryType == 0x08U)) {
+        entry[12] = 0U;
+        entry[13] = 0U;
+        Test_WriteBe16(&entry[14], eventgroupId);
+    } else {
+        Test_WriteBe32(&entry[12], 0UL);
+    }
+    Test_WriteBe32(&sd[24], 12UL);
+    option = &sd[28];
+    Test_WriteBe16(&option[0], 0x0009U);
+    option[2] = 0x04U;
+    option[3] = 0U;
+    Test_WriteBe32(&option[4], ipAddr);
+    option[8] = 0U;
+    option[9] = 17U;
+    Test_WriteBe16(&option[10], port);
+    total = (uint16)(SOMEIP_HEADER_LENGTH + 40U);
+    return total;
+}
+
+/**
+ * @brief  SOME/IP RPC 请求/响应匹配、版本校验与序列化辅助。
+ */
+static void test_someip_rpc_version(void)
+{
+    SomeIp_ServiceInstanceType service;
+    uint8 payload[4] = { 1U, 2U, 3U, 4U };
+    uint8 frame[32];
+    PduInfoType info;
+    uint16 outLen = 0U;
+    uint8 outPayload[8];
+    uint16 outService = 0U;
+    uint16 outMethod = 0U;
+    uint8 serialized[8];
+    SomeIp_StatisticsType stats;
+    uint8 i;
+
+    TEST_BEGIN("SomeIp RPC/version/serialization");
+
+    Det_Init();
+    Test_SomeIpRespCount = 0U;
+    Test_SomeIpRespLength = 0U;
+    SomeIp_Init();
+    service.serviceId = 0x1234U;
+    service.instanceId = 1U;
+    service.majorVersion = 1U;
+    service.minorVersion = 0U;
+    service.isProvider = TRUE;
+    TEST_ASSERT_EQ(E_OK, SomeIp_RegisterService(&service, SOMEIP_PDU_ID));
+    TEST_ASSERT_EQ(E_OK, SomeIp_RegisterMethodHandler(0x1234U, 0x0001U,
+                                                      Test_SomeIpMethodHandler));
+    TEST_ASSERT_EQ(E_OK, SomeIp_RegisterResponseHandler(0x1234U, 0x0001U,
+                                                        Test_SomeIpResponseHandler));
+
+    TEST_ASSERT_EQ(E_OK, SomeIp_SendRequest(0x1234U, 0x0001U, payload, 4U,
+                                            0x0010U, 0x0020U));
+    for (i = 0U; i < 4U; ++i) {
+        SomeIp_MainFunction();
+    }
+    TEST_ASSERT_EQ(1U, Test_SomeIpRespCount);
+    TEST_ASSERT_EQ(4U, Test_SomeIpRespLength);
+    TEST_ASSERT_EQ(4U, Test_SomeIpRespPayload[0]);
+    TEST_ASSERT_EQ(1U, Test_SomeIpRespPayload[3]);
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.RequestsHandled >= 1UL);
+    TEST_ASSERT(stats.ResponsesMatched >= 1UL);
+
+    /* 错误接口版本请求 -> ERROR(WRONG_INTERFACE_VERSION)。 */
+    Test_WriteBe16(&frame[0], 0x1234U);
+    Test_WriteBe16(&frame[2], 0x0001U);
+    Test_WriteBe32(&frame[4], 12UL);
+    Test_WriteBe16(&frame[8], 0x11U);
+    Test_WriteBe16(&frame[10], 0x21U);
+    frame[12] = SOMEIP_PROTOCOL_VERSION;
+    frame[13] = 2U;
+    frame[14] = SOMEIP_MSG_REQUEST;
+    frame[15] = SOMEIP_RET_OK;
+    frame[16] = 1U;
+    frame[17] = 2U;
+    frame[18] = 3U;
+    frame[19] = 4U;
+    info.SduDataPtr = frame;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 20U;
+    SomeIp_RxIndication(SOMEIP_PDU_ID, &info);
+    SomeIp_MainFunction();
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.VersionErrors >= 1UL);
+    TEST_ASSERT(stats.ErrorResponses >= 1UL);
+
+    /* 兼容解析函数拒绝协议版本错误。 */
+    (void)memset(frame, 0, sizeof(frame));
+    Test_WriteBe16(&frame[0], 0x1234U);
+    Test_WriteBe16(&frame[2], 0x0001U);
+    Test_WriteBe32(&frame[4], 8UL);
+    frame[12] = 0x02U;
+    frame[13] = 1U;
+    frame[14] = SOMEIP_MSG_RESPONSE;
+    frame[15] = SOMEIP_RET_OK;
+    TEST_ASSERT_EQ(E_NOT_OK, SomeIp_Receive(frame, 16U, &outService,
+                                            &outMethod, outPayload,
+                                            sizeof(outPayload), &outLen));
+
+    /* 大端序列化辅助。 */
+    SomeIp_SerializeUint32(serialized, 0x12345678UL);
+    TEST_ASSERT_EQ(0x12U, serialized[0]);
+    TEST_ASSERT_EQ(0x78U, serialized[3]);
+    TEST_ASSERT_EQ(0x12345678UL, SomeIp_DeserializeUint32(serialized));
+}
+
+/**
+ * @brief  SOME/IP-SD Offer/Find/Subscribe 与远端服务缓存、SomeIpNm。
+ */
+static void test_someip_sd_and_nm(void)
+{
+    uint8 frame[128];
+    uint16 frameLen;
+    PduInfoType info;
+    boolean available = FALSE;
+    SomeIp_StatisticsType stats;
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+    uint32 beforeSdTx;
+
+    TEST_BEGIN("SomeIp SD/nM service discovery");
+
+    Det_Init();
+    ComM_Init();
+    Test_EthTxLength = 0U;
+    SomeIp_Init();
+    TEST_ASSERT_EQ(E_OK, SomeIpSd_OfferService(0x1234U, 1U));
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.SdTx >= 1UL);
+    Eth_MainFunction();
+    TEST_ASSERT(Test_EthTxLength >= 90U);
+    TEST_ASSERT_EQ(0x08, Test_EthTxFrame[12]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[13]);
+    TEST_ASSERT_EQ(17, Test_EthTxFrame[23]);
+    TEST_ASSERT_EQ(224, Test_EthTxFrame[30]);
+    TEST_ASSERT_EQ(244, Test_EthTxFrame[31]);
+    TEST_ASSERT_EQ(224, Test_EthTxFrame[32]);
+    TEST_ASSERT_EQ(245, Test_EthTxFrame[33]);
+    TEST_ASSERT_EQ(0x77, Test_EthTxFrame[36]); /* 30490 */
+    TEST_ASSERT_EQ(0x1A, Test_EthTxFrame[37]);
+    TEST_ASSERT_EQ(0xFF, Test_EthTxFrame[42]);
+    TEST_ASSERT_EQ(0xFF, Test_EthTxFrame[43]);
+    TEST_ASSERT_EQ(0x81, Test_EthTxFrame[44]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[45]);
+    TEST_ASSERT_EQ(0x01, Test_EthTxFrame[66]); /* OfferService Entry */
+    TEST_ASSERT_EQ(0x12, Test_EthTxFrame[70]);
+    TEST_ASSERT_EQ(0x34, Test_EthTxFrame[71]);
+
+    /* 注入远端 OfferService 并验证缓存与 SD 统计。 */
+    frameLen = Test_BuildSdFrame(frame, 0x01U, 0x4321U, 1U, 1U, 10UL, 0U,
+                                 TCPIP_IPV4(192U, 168U, 1U, 20U), 30500U);
+    info.SduDataPtr = frame;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = frameLen;
+    SomeIp_RxIndication(SOMEIP_SD_PDU_ID, &info);
+    TEST_ASSERT_EQ(E_OK, SomeIpSd_IsServiceAvailable(0x4321U, 1U,
+                                                     &available));
+    TEST_ASSERT(available == TRUE);
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.SdRx >= 1UL);
+
+    /* SomeIpNm 根据远端服务可用性唤醒/释放通道 2。 */
+    TEST_ASSERT_EQ(E_OK, SomeIpNm_Init());
+    TEST_ASSERT_EQ(E_OK, SomeIpNm_RegisterService(0x4321U, 2U));
+    SomeIpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+
+    /* 订阅本地已 Offer 的事件组 -> 回复 SubscribeEventgroupAck。 */
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    beforeSdTx = stats.SdTx;
+    frameLen = Test_BuildSdFrame(frame, 0x06U, 0x1234U, 1U, 1U, 3UL, 7U,
+                                 TCPIP_IPV4(192U, 168U, 1U, 20U), 30500U);
+    info.SduLength = frameLen;
+    Test_EthTxLength = 0U;
+    SomeIp_RxIndication(SOMEIP_SD_PDU_ID, &info);
+    Eth_MainFunction();
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&stats));
+    TEST_ASSERT(stats.SdTx > beforeSdTx);
+    TEST_ASSERT(Test_EthTxLength >= 90U);
+    TEST_ASSERT_EQ(0x07, Test_EthTxFrame[66]); /* SubscribeEventgroupAck */
+    TEST_ASSERT_EQ(0x12, Test_EthTxFrame[70]);
+    TEST_ASSERT_EQ(0x34, Test_EthTxFrame[71]);
+
+    /* StopOffer (TTL=0) 后释放通道。 */
+    frameLen = Test_BuildSdFrame(frame, 0x01U, 0x4321U, 1U, 1U, 0UL, 0U,
+                                 TCPIP_IPV4(192U, 168U, 1U, 20U), 30500U);
+    info.SduLength = frameLen;
+    SomeIp_RxIndication(SOMEIP_SD_PDU_ID, &info);
+    SomeIpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+}
+
 /**
  * @brief  通信栈补全测试入口。
  */
@@ -811,4 +1106,6 @@ void run_comm_stack_tests(void)
     test_tcpip_udp_arp();
     test_tcpip_tcp_loopback();
     test_soad_routing_filter_reconnect();
+    test_someip_rpc_version();
+    test_someip_sd_and_nm();
 }
