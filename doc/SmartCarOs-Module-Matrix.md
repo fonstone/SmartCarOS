@@ -48,6 +48,8 @@
 | J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（执行/到达/锁定预算） |
 | J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（事件环形缓冲） |
 | J | DFX | `pkg/std/kernel/ee_std_dfx.*`、`Scm`、`Det` | 已实现 |
+| arch | Cortex-M HAL | `pkg/arch/cortex-m/ee_cortex_m_*`、`ISA/*` | 已实现（源码+主机语法验证） |
+| arch | SoC 平台 | `pkg/arch/cortex-m/soc/{s32k1xx,s32k3xx,s32gxx,hi7xxx,hc32f4xx}` | 已实现（LUT/门控/定时器/中断/多核） |
 
 ## K. BSW 服务层
 
@@ -144,5 +146,6 @@
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
 | 主机测试 | `tests/host/test_lib.c`、`test_bsw.c` | 编译+链接通过；本机 Device Guard 禁止执行 |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（311 文件 0 违规） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（412 文件 0 违规） |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

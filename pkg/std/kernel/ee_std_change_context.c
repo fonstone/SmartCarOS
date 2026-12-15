@@ -111,6 +111,12 @@ FUNC(void, OS_CODE)
   CONSTP2VAR(OsEE_CTX, AUTOMATIC, OS_APPL_DATA) p_bos       = p_sdb->p_bos;
   P2VAR(OsEE_CTX, AUTOMATIC, OS_APPL_DATA)      p_tos       = p_scb->p_tos;
 
+#if (defined(OSEE_STD_NO_CTX_CHAIN))
+  /* Cortex-M frames do not store an ERIKA p_ctx chain. */
+  (void)p_ctx;
+  (void)p_bos;
+  (void)p_tos;
+#else
   do {
     p_ctx = p_tos;
     p_tos = p_tos->p_ctx;
@@ -118,6 +124,7 @@ FUNC(void, OS_CODE)
 
   /* Unwind the stack until the last context*/
   p_scb->p_tos = p_ctx;
+#endif
 
   osEE_hal_restore_ctx(p_idle_tdb, p_scb);
 }

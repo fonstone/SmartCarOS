@@ -1,0 +1,147 @@
+/**
+ * @file    ee_cortex_m_cstart.c
+ * @brief   Cortex-M C runtime startup, kernel data init and StartOS hooks.
+ */
+
+#include "ee_internal.h"
+#include "ee_cortex_m_mp_internal.h"
+#include "ee_std_stack_monitoring.h"
+
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#include "ee_oo_protection.h"
+#endif
+
+#if defined(__GNUC__)
+#define OSEE_CORTEX_M_CSTART_WEAK __attribute__((weak))
+#else
+#define OSEE_CORTEX_M_CSTART_WEAK
+#endif
+
+extern uint32_t __bss_start__[];
+extern uint32_t __bss_end__[];
+extern uint32_t __data_start__[];
+extern uint32_t __data_end__[];
+extern uint32_t __data_load_start__[];
+
+void osEE_clear_bss_and_load_data(void)
+{
+    uint32_t *p_bss;
+    uint32_t *p_data;
+    uint32_t *p_load;
+
+    p_bss = __bss_start__;
+    while (p_bss < __bss_end__) {
+        *p_bss = 0U;
+        ++p_bss;
+    }
+
+    p_data = __data_start__;
+    p_load = __data_load_start__;
+    while (p_data < __data_end__) {
+        *p_data = *p_load;
+        ++p_data;
+        ++p_load;
+    }
+}
+
+void osEE_cortex_m_clear_bss_and_load_data(void)
+{
+    osEE_clear_bss_and_load_data();
+}
+
+void osEE_kernel_data_init(void)
+{
+    CCB.p_cdb = (struct OsEE_CDB_tag *)&CDB;
+    CCB.p_curr_app = NULL;
+    CCB.p_next = NULL;
+    CCB.p_lock = 0U;
+
+#if (defined(OSEE_API_DYNAMIC))
+    osEE_os_init();
+#endif
+
+#if (!defined(OSEE_SCHEDULER_GLOBAL))
+    if ((CCB.p_free_sn == NULL) && (KDB.p_sn_array != NULL)) {
+        MemSize i;
+        for (i = 1U; i < KDB.sn_array_size; ++i) {
+            (*KDB.p_sn_array)[i - 1U].p_next = &(*KDB.p_sn_array)[i];
+        }
+        (*KDB.p_sn_array)[KDB.sn_array_size - 1U].p_next = NULL;
+        CCB.p_free_sn = &(*KDB.p_sn_array)[0U];
+    }
+#endif
+}
+
+OSEE_CORTEX_M_CSTART_WEAK void osEE_cortex_m_soc_init(void)
+{
+    /* SoC ports override this with clock/power/watchdog setup. */
+}
+
+OSEE_CORTEX_M_CSTART_WEAK OsEE_core_id osEE_cortex_m_core_id(void)
+{
+    return (OsEE_core_id)0U;
+}
+
+OSEE_CORTEX_M_CSTART_WEAK void osEE_curr_task_time_pause(void)
+{
+}
+
+OSEE_CORTEX_M_CSTART_WEAK void osEE_curr_task_time_resume(void)
+{
+}
+
+OSEE_CORTEX_M_CSTART_WEAK void osEE_do_action_async(void)
+{
+}
+
+OSEE_CORTEX_M_CSTART_WEAK void osEE_cortex_m_early_preemption_check(void)
+{
+}
+
+OsEE_bool osEE_hal_stack_check_overflow(const OsEE_stack *p_tos,
+                                        const OsEE_stack *p_bos,
+                                        const OsEE_stack *sp)
+{
+    uint32_t i;
+
+    if ((p_tos == NULL) || (p_bos == NULL) || (sp == NULL)) {
+        return OSEE_TRUE;
+    }
+    if ((sp < p_tos) || (sp > p_bos)) {
+        return OSEE_TRUE;
+    }
+    for (i = 0U; i < OSEE_STACK_CHECK_NUMBER; ++i) {
+        if (p_tos[i] != (OsEE_stack)OSEE_FILL_PATTERN) {
+            return OSEE_TRUE;
+        }
+    }
+    return OSEE_FALSE;
+}
+
+void osEE_C_init(void)
+{
+    osEE_clear_bss_and_load_data();
+    osEE_kernel_data_init();
+
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+    osEE_protection_init();
+#endif
+#if (defined(OSEE_HAS_MEMORY_PROTECTION))
+    osEE_cortex_m_mpu_init();
+#endif
+    osEE_cortex_m_soc_init();
+    osEE_cortex_m_int_init();
+}
+
+FUNC(OsEE_bool, OS_CODE) osEE_cpu_startos(void)
+{
+    OsEE_bool const ok = osEE_std_cpu_startos();
+
+    if (ok == OSEE_TRUE) {
+        osEE_cortex_m_int_init();
+#if (defined(OSTICKDURATION)) || (defined(OSEE_HAS_SYSTEM_TIMER))
+        osEE_cortex_m_system_timer_init();
+#endif
+    }
+    return ok;
+}

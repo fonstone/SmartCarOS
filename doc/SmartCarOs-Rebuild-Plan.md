@@ -63,6 +63,7 @@
 | Q | BSW 标定与监控（Xcp/Scm） | 已完成（Xcp/Scm） |
 | R | 全栈集成与验收 | 编译+链接+规范扫描通过；运行时受本机 Device Guard 限制 |
 | 4A | 附录 A：arch 与 kernel/{oo,std} 实现细节 | 已完成（std 补齐、oo 对象层、覆盖宏、栈监控与文档） |
+| arch | Cortex-M 体系/HAL 与 SoC 平台 | 已实现（s32k1xx/s32k3xx/s32gxx/hi7xxx/hc32f4xx；核心 HAL/中断/定时器/MPU/多核/LUT） |
 
 ## 5. 验收方式与结果
 
@@ -73,7 +74,8 @@
 | --- | --- |
 | `tools/build_host.ps1` | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | `tools/check_syntax.ps1` | 80 个 LIB/BSW 源文件，0 失败 |
-| `tools/check_standard.ps1` | 311 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| `tools/check_standard.ps1` | 412 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| `tools/check_cortex_m_syntax.ps1` | 98 个 Cortex-M/ISA/SoC 文件，0 失败 |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |
 | 附录 A 实现与验证 | `doc/SmartCarOs-Appendix-A.md`；std/oo 新文件单核+多核配置桩语法检查 0 失败 |

@@ -15,7 +15,7 @@ SmartCarOs
 ├── SmartCarOs.h             产品标识与版本
 ├── pkg/kernel/oo            AUTOSAR OS 对象层（任务/调度/资源/事件/时间/自旋锁）
 ├── pkg/std/kernel           上下文切换、栈监控等可移植支撑
-├── pkg/arch                 aarch64、avr8、kalray_k1
+├── pkg/arch                 aarch64、avr8、kalray_k1、cortex-m（含 5 个 SoC）
 ├── pkg/common               编译器抽象、公共类型、配置收集
 ├── pkg/drivers/mmu          AArch64 MMU（4KB granule，三级页表）
 ├── pkg/drivers/smmu         SMMUv3（StreamID → STE → CD → 页表）
@@ -87,7 +87,8 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
 | BSW 全量编译+链接 | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | 语法扫描 | `tools/check_syntax.ps1`：80 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：311 文件，0 违规 |
+| 编码规范扫描 | `tools/check_standard.ps1`：412 文件，0 违规 |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
 | 运行时测试 | 本机 Device Guard 禁止执行未签名 exe；可在 WSL/Linux 运行 |
 
@@ -95,6 +96,8 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 
 - OS：Cortex-R 目标端口需要交叉工具链/目标板验证；`doc/porting-cortex-r.md`
   提供完整文件清单、上下文切换/启动/定时器/多核接线步骤。
+- OS：Cortex-M 端口与 5 个 SoC 的平台适配已落地（`doc/porting-cortex-m.md`），
+  仍需在目标交叉工具链/芯片上验证上下文切换汇编与寄存器定义。
 - 目标板 HAL：`*_Hal_*` 弱符号需按 SoC 实现（定时器、看门狗、MPU/PMP 区域、
   核间 IPI）。
 - 运行时：本机 Device Guard 限制执行未签名 exe；可在 WSL/Linux 运行

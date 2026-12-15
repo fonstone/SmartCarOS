@@ -24,7 +24,7 @@
 │ LIB           libc(qn_*)  BMC  MemMap                                 │
 ├─────────────────────────────────────────────────────────────────────┤
 │ OS            kernel/oo（AUTOSAR 对象）  kernel/std（可移植支撑）      │
-│               arch/{aarch64,avr8,kalray_k1}  drivers/{mmu,smmu}      │
+│               arch/{aarch64,avr8,kalray_k1,cortex-m}  drivers/{mmu,smmu} │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -99,6 +99,10 @@ NvM_WriteBlock → 标准/立即 job 队列
 - 详细实现与代码骨架见 `doc/SmartCarOs-Appendix-A.md`。
 - `pkg/drivers/mmu`：AArch64 4KB granule，1GB→2MB→4KB 逐级拆分。
 - `pkg/drivers/smmu`：SMMUv3 StreamID→STE→CD→页表，命令/寄存器最小集合。
+- `pkg/arch/cortex-m/`：Cortex-M 体系与 HAL（上下文/异常/NVIC/IPL/MPU/定时器/
+  多核信号/SWFRT/TP），`ISA/{armv7-m,armv8-m,nxp-s32k1xx}` 与
+  `soc/{s32k1xx,s32k3xx,s32gxx,hi7xxx,hc32f4xx}` 平台适配；
+  详细说明见 `doc/porting-cortex-m.md`。
 
 ## 5. 构建与验证
 

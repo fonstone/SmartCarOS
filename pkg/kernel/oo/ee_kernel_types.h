@@ -232,6 +232,8 @@ typedef struct OsEE_CounterCB_tag {
 #if (defined(OSEE_HAS_COUNTER_PRESCALER))
   VAR(TickType, TYPEDEF)      prescaler;
 #endif /* OSEE_HAS_COUNTER_PRESCALER */
+  /* Hardware tick period in counter units (Cortex-M timer support). */
+  VAR(uint32_t, TYPEDEF)      cnt_per_tick;
 } OsEE_CounterCB;
 
 #if (defined(OSEE_HAS_COUNTER_HARD))
@@ -250,6 +252,8 @@ typedef struct OsEE_CounterDB_tag {
 #if (!defined(OSEE_SINGLECORE))
   VAR(CoreIdType, TYPEDEF)                          core_id;
 #endif /* OSEE_SINGLECORE */
+  /* Nanosecond resolution of one counter tick (Cortex-M timer support). */
+  VAR(uint32_t, TYPEDEF)                            nanosecond_per_tick;
 } OSEE_CONST OsEE_CounterDB;
 
 typedef enum {

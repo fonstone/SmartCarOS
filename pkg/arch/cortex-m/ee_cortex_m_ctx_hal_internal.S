@@ -1,0 +1,105 @@
+/* Cortex-M context save/restore primitives.
+ *
+ * OsEE_CTX layout (see ee_hal_internal_types.h):
+ *   [R4-R11] @ 0..28, [LR] @ 32, [xPSR] @ 36,
+ *   [SP] @ 40, [CONTROL] @ 44, optional [S16-S31] @ 48..111.
+ * Hardware already stacked r0-r3/r12/LR/PC/xPSR on exception entry.
+ */
+
+    .syntax unified
+    .thumb
+
+    .equ CTX_R4_OFFSET,        0
+    .equ CTX_R11_OFFSET,       28
+    .equ CTX_LR_OFFSET,        32
+    .equ CTX_XPSR_OFFSET,      36
+    .equ CTX_SP_OFFSET,        40
+    .equ CTX_CONTROL_OFFSET,   44
+    .equ CTX_FPU_OFFSET,       48
+    .equ CTX_SIZE_NO_FPU,      48
+    .equ CTX_SIZE_FPU,         112
+
+    .equ SCB_P_TOS_OFFSET,     0
+    .equ SCB_P_PREV_SP_OFFSET, 4
+
+    .macro osEE_hal_save_vcontext_m
+        /* Save callee-saved registers and LR on the current stack. */
+        stmdb sp!, {r4-r11, lr}
+        mrs r3, xpsr
+        str r3, [sp, #CTX_XPSR_OFFSET]
+        add r3, sp, #36
+        str r3, [sp, #CTX_SP_OFFSET]
+        mrs r3, control
+        str r3, [sp, #CTX_CONTROL_OFFSET]
+        /* Record previous top-of-stack and the new saved frame in SCB. */
+        ldr r3, [r2, #SCB_P_TOS_OFFSET]
+        str r3, [r2, #SCB_P_PREV_SP_OFFSET]
+        str sp, [r2, #SCB_P_TOS_OFFSET]
+    .endm
+
+    .macro osEE_hal_save_vcontext_fpu_m
+        /* Optional FPU extension: save S16-S31 when CONTROL.FPCA is set. */
+        mrs r3, control
+        tst r3, #0x4
+        it ne
+        vstmiane r12!, {s16-s31}
+    .endm
+
+    .macro osEE_hal_restore_vcontext_m
+        ldr sp, [r1, #SCB_P_PREV_SP_OFFSET]
+        ldmia sp!, {r4-r11, lr}
+        add sp, sp, #12
+        ldr r3, [sp, #-8]
+        msr control, r3
+        isb
+    .endm
+
+    .global osEE_hal_save_ctx_and_restore_ctx
+    .thumb_func
+osEE_hal_save_ctx_and_restore_ctx:
+    /* r0 = p_to_tdb, r1 = p_to_scb, r2 = p_from_scb */
+    osEE_hal_save_vcontext_m
+    b osEE_hal_restore_ctx
+
+    .global osEE_hal_restore_ctx
+    .global osEE_arch_restore_ctx
+    .thumb_func
+osEE_hal_restore_ctx:
+osEE_arch_restore_ctx:
+    /* r0 = p_to_tdb, r1 = p_to_scb */
+    ldr sp, [r1, #SCB_P_PREV_SP_OFFSET]
+    ldmia sp!, {r4-r11, lr}
+    msr control, r3
+    b osEE_scheduler_task_wrapper_restore
+
+    .global osEE_hal_save_ctx_and_ready2stacked
+    .thumb_func
+osEE_hal_save_ctx_and_ready2stacked:
+    /* r0 = p_to_tdb, r1 = p_to_scb, r2 = p_from_scb */
+    osEE_hal_save_vcontext_m
+    b osEE_hal_ready2stacked
+
+    .global osEE_hal_ready2stacked
+    .global osEE_arch_ready2stacked
+    .thumb_func
+osEE_hal_ready2stacked:
+osEE_arch_ready2stacked:
+    /* r0 = p_to_tdb, r1 = p_to_scb; first run constructs a fresh frame. */
+    ldr r2, [r1, #SCB_P_PREV_SP_OFFSET]
+    cmp r2, #0
+    bne osEE_ready_use_prev
+    ldr r2, [r1, #SCB_P_TOS_OFFSET]
+osEE_ready_use_prev:
+    msr msp, r2
+    b osEE_scheduler_task_wrapper_run
+
+    .global osEE_hal_terminate_ctx
+    .thumb_func
+osEE_hal_terminate_ctx:
+    /* r0 = p_term_scb, r1 = kernel_cb */
+    ldr sp, [r0, #SCB_P_PREV_SP_OFFSET]
+    cmp sp, #0
+    bne osEE_term_have_sp
+    ldr sp, [r0, #SCB_P_TOS_OFFSET]
+osEE_term_have_sp:
+    bx r1
