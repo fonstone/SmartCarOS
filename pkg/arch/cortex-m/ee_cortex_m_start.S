@@ -43,6 +43,8 @@ Reset_Handler:
     msr msp, r0
     /* C runtime init: clear BSS, copy data, kernel data structures. */
     bl osEE_C_init
+    /* Initialize memory protection (MPU) before entering application code. */
+    bl osEE_cortex_m_mpu_init
     /* Enable FPU CPACR (CP10/CP11 full access) when FPU is present. */
     ldr r0, =0xE000ED88
     ldr r1, [r0]

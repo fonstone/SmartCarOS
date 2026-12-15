@@ -6,6 +6,9 @@
 #ifndef OSEE_MC_CGM_SOC_INTERNAL_H
 #define OSEE_MC_CGM_SOC_INTERNAL_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32GXX)
+
 #include "ee_platform_types.h"
 #include "ee_s32gxx_soc.h"
 
@@ -16,4 +19,7 @@
 void osEE_mc_cgm_init(void);
 void osEE_mc_cgm_pll_init(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_MC_CGM_SOC_INTERNAL_H */

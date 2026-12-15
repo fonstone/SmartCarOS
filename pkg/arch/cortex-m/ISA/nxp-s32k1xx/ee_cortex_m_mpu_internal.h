@@ -18,5 +18,7 @@ OsEE_bool osEE_cortex_m_s32k1xx_mpu_set_region(uint8_t region,
                                                uintptr_t base,
                                                uint32_t size,
                                                uint32_t attr);
+void osEE_cortex_m_s32k1xx_mpu_enable(void);
+void osEE_cortex_m_s32k1xx_mpu_disable(void);
 
 #endif /* OSEE_CORTEX_M_S32K1XX_MPU_INTERNAL_H */

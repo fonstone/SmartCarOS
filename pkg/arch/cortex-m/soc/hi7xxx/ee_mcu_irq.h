@@ -6,6 +6,9 @@
 #ifndef OSEE_HI7XXX_MCU_IRQ_H
 #define OSEE_HI7XXX_MCU_IRQ_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_HI7XXX)
+
 #include "ee_platform_types.h"
 
 #define OSEE_HI7XXX_IRQ_COUNT           240U
@@ -20,4 +23,7 @@
 #define OSEE_HI7XXX_TIMER0_IRQ          40U
 #define OSEE_HI7XXX_TIMER1_IRQ          41U
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_HI7XXX_MCU_IRQ_H */

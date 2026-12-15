@@ -6,6 +6,9 @@
 #ifndef OSEE_FTM_SOC_INTERNAL_H
 #define OSEE_FTM_SOC_INTERNAL_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K1XX)
+
 #include "ee_platform_types.h"
 #include "ee_s32k1xx_soc.h"
 
@@ -22,4 +25,7 @@ void osEE_s32k1xx_ftm_enable_irq(uint8_t dev, OsEE_isr_src_id irq);
 void osEE_s32k1xx_ftm_system_timer_init(void);
 void osEE_s32k1xx_ftm_system_timer_handler(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_FTM_SOC_INTERNAL_H */

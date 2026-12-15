@@ -11,11 +11,8 @@ EE_SRCS += ee_cortex_m_irqstub.c
 EE_SRCS += ee_cortex_m_swfrt.c
 EE_SRCS += ee_cortex_m_system_timer.c
 EE_SRCS += ee_cortex_m_mp_internal.c
+EE_SRCS += ee_cortex_m_mpu_internal.c
 EE_SRCS += ee_cortex_m_mc_hal_internal.c
-
-ifneq ($(call iseeopt, OSEE_SINGLECORE), yes)
-EE_SRCS += ee_cortex_m_mc_hal_internal.c
-endif
 
 EE_SRCS += ee_cortex_m_start.S
 EE_SRCS += ee_cortex_m_ctx_hal_internal.S

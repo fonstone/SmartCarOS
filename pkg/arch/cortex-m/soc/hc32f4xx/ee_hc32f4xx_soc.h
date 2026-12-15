@@ -6,6 +6,9 @@
 #ifndef OSEE_HC32F4XX_SOC_H
 #define OSEE_HC32F4XX_SOC_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_HC32F4XX)
+
 #include "ee_platform_types.h"
 #include "ee_hal.h"
 #include "ee_cortex_m_soc_override.h"
@@ -28,4 +31,7 @@
 
 void osEE_hc32f4xx_pwc_init(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_HC32F4XX_SOC_H */

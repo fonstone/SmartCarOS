@@ -6,6 +6,9 @@
 #ifndef OSEE_CORTEX_M_WDOG_SOC_INTERNAL_H
 #define OSEE_CORTEX_M_WDOG_SOC_INTERNAL_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K1XX)
+
 #include "ee_platform_types.h"
 #include "ee_hal.h"
 
@@ -29,4 +32,7 @@ void osEE_s32k1xx_wdog_disable(void);
 void osEE_s32k1xx_wdog_set_timeout(uint32_t timeout);
 void osEE_s32k1xx_wdog_feed(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_CORTEX_M_WDOG_SOC_INTERNAL_H */

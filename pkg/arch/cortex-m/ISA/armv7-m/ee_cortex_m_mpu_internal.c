@@ -90,3 +90,36 @@ uint32_t osEE_cortex_m_mpu_v7_get_type(void)
 {
     return OSEE_CORTEX_M_REG32(OSEE_MPU_V7_TYPE);
 }
+
+/* Common kernel-facing MPU entry points (armv7-m implementation). */
+void osEE_cortex_m_mpu_init(void)
+{
+    osEE_cortex_m_mpu_v7_init();
+}
+
+void osEE_cortex_m_mpu_enable(void)
+{
+    osEE_cortex_m_mpu_v7_enable();
+}
+
+void osEE_cortex_m_mpu_disable(void)
+{
+    osEE_cortex_m_mpu_v7_disable();
+}
+
+OsEE_bool osEE_cortex_m_mpu_set_region(uint8_t region, uintptr_t base,
+                                       uint32_t size, uint32_t attr)
+{
+    return osEE_cortex_m_mpu_v7_set_region(region, base, size, attr);
+}
+
+OsEE_bool osEE_cortex_m_mpu_switch_app(uint8_t app_id, OsEE_bool enable)
+{
+    if (enable == OSEE_TRUE) {
+        osEE_cortex_m_mpu_v7_enable();
+    } else {
+        osEE_cortex_m_mpu_v7_disable();
+    }
+    (void)app_id;
+    return OSEE_TRUE;
+}

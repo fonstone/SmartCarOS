@@ -6,6 +6,9 @@
 #ifndef OSEE_S32K1XX_SOC_H
 #define OSEE_S32K1XX_SOC_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K1XX)
+
 #include "ee_platform_types.h"
 #include "ee_hal.h"
 #include "ee_cortex_m_soc_override.h"
@@ -62,4 +65,7 @@ static inline void osEE_s32k1xx_write32(uintptr_t addr, uint32_t value)
 void osEE_s32k1xx_clock_init(void);
 void osEE_s32k1xx_power_init(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_S32K1XX_SOC_H */

@@ -6,6 +6,9 @@
 #ifndef OSEE_S32K3XX_MCU_IRQ_H
 #define OSEE_S32K3XX_MCU_IRQ_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K3XX)
+
 #include "ee_platform_types.h"
 #include "ee_cortex_m_soc_override.h"
 
@@ -26,4 +29,7 @@
 #define OSEE_S32K3XX_STM1_IRQ           87U
 #define OSEE_S32K3XX_WKPU_IRQ           88U
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_S32K3XX_MCU_IRQ_H */

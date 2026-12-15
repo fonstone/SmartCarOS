@@ -10,6 +10,8 @@
 #define OS_EE_ARCH_CORTEX_M_HI7XXX 1
 #endif
 
+#if defined(OS_EE_ARCH_CORTEX_M_HI7XXX)
+
 #ifndef OSEE_SINGLECORE
 #define OSEE_SINGLECORE
 #endif
@@ -24,4 +26,7 @@
 #define OSEE_HI7XXX_SOC_HI7501          1
 #define OSEE_HI7XXX_SOC_HI7801          2
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_CORTEX_M_SOC_OVERRIDE_H */

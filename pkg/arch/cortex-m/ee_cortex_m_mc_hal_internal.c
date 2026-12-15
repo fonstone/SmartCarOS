@@ -43,9 +43,21 @@ OSEE_MC_HAL_WEAK OsEE_bool osEE_hal_start_core(CoreIdType core_id)
     return OSEE_FALSE;
 }
 
+OSEE_MC_HAL_WEAK void osEE_hal_spin_init_lock(OsEE_spin_lock *p_lock)
+{
+    if (p_lock != NULL) {
+        *p_lock = 0U;
+    }
+}
+
 OSEE_MC_HAL_WEAK OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock)
 {
     return osEE_cortex_m_spin_try_lock((volatile uint32_t *)p_lock);
+}
+
+OSEE_MC_HAL_WEAK OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock)
+{
+    return osEE_hal_try_spin_lock(p_lock);
 }
 
 OSEE_MC_HAL_WEAK void osEE_hal_spin_lock(OsEE_spin_lock *p_lock)

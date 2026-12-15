@@ -102,7 +102,7 @@ void osEE_hal_stop_hardware_counter(void)
     osEE_cortex_m_systick_state.running = 0U;
 }
 
-void osEE_cortex_m_system_timer_handler(void)
+ISR2(osEE_cortex_m_system_timer_handler)
 {
     OsEE_reg const flags = osEE_hal_begin_nested_primitive();
 #if (defined(OSEE_HAS_COUNTERS))
@@ -116,7 +116,10 @@ void osEE_cortex_m_system_timer_handler(void)
 }
 
 #if (defined(OSEE_CORTEX_M_STM_LOST_TICK_RECOVERY))
-typedef uint32_t OsEE_cortex_m_stm_delta_t;
+typedef int32_t OsEE_cortex_m_stm_delta_t;
+
+extern uint32_t osEE_cortex_m_st_get_cnt(uint8_t st_dev);
+extern void osEE_cortex_m_st_set_timeout(uint8_t st_dev, uint32_t timeout);
 
 /* STM generic timer handler with lost-tick recovery. */
 void osEE_cortex_m_stm_system_timer_handler(uint32_t curr,
@@ -132,15 +135,16 @@ void osEE_cortex_m_stm_system_timer_handler(uint32_t curr,
             osEE_counter_increment(p_cdb->p_sys_counter_db);
         }
         curr = osEE_cortex_m_st_get_cnt(0U);
-        while (((OsEE_cortex_m_stm_delta_t)(curr - timeout)) > delta) {
+        while (((OsEE_cortex_m_stm_delta_t)(curr - timeout)) >
+               (OsEE_cortex_m_stm_delta_t)delta) {
             if ((p_cdb != NULL) && (p_cdb->p_sys_counter_db != NULL)) {
                 osEE_counter_increment(p_cdb->p_sys_counter_db);
             }
             ++osEE_cortex_m_systick_state.lost_ticks;
             timeout += delta;
         }
-        osEE_cortex_m_st_set_cmp(0U, timeout);
-    } while (((OsEE_cortex_m_stm_delta_t)(curr - timeout)) >= 0U);
+        osEE_cortex_m_st_set_timeout(0U, timeout);
+    } while (((OsEE_cortex_m_stm_delta_t)(curr - timeout)) >= 0);
 
     osEE_hal_end_nested_primitive(flags);
 }

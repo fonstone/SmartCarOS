@@ -55,6 +55,9 @@ void osEE_kernel_data_init(void)
     CCB.p_curr_app = NULL;
     CCB.p_next = NULL;
     CCB.p_lock = 0U;
+#if (!defined(OSEE_SCHEDULER_GLOBAL)) && (!defined(OSEE_RQ_MULTIQUEUE))
+    CCB.rq = NULL;
+#endif
 
 #if (defined(OSEE_API_DYNAMIC))
     osEE_os_init();
@@ -125,9 +128,6 @@ void osEE_C_init(void)
 
 #if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
     osEE_protection_init();
-#endif
-#if (defined(OSEE_HAS_MEMORY_PROTECTION))
-    osEE_cortex_m_mpu_init();
 #endif
     osEE_cortex_m_soc_init();
     osEE_cortex_m_int_init();

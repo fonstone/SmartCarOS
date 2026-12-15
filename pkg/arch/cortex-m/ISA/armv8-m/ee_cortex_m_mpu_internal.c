@@ -6,6 +6,12 @@
 #include "ee_cortex_m_mpu_internal.h"
 #include "ee_hal.h"
 
+#if defined(__GNUC__)
+#define OSEE_MPU_V8_WEAK __attribute__((weak))
+#else
+#define OSEE_MPU_V8_WEAK
+#endif
+
 void osEE_cortex_m_mpu_v8_init(void)
 {
     OSEE_CORTEX_M_REG32(OSEE_MPU_V8_CTRL) = 0UL;
@@ -47,5 +53,40 @@ OsEE_bool osEE_cortex_m_mpu_v8_set_region(uint8_t region, uintptr_t base,
     OSEE_CORTEX_M_REG32(OSEE_MPU_V8_RBAR) = rbar;
     OSEE_CORTEX_M_REG32(OSEE_MPU_V8_RLAR) = rlar;
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
+    return OSEE_TRUE;
+}
+
+OSEE_MPU_V8_WEAK void osEE_cortex_m_mpu_init(void)
+{
+    osEE_cortex_m_mpu_v8_init();
+}
+
+OSEE_MPU_V8_WEAK void osEE_cortex_m_mpu_enable(void)
+{
+    osEE_cortex_m_mpu_v8_enable();
+}
+
+OSEE_MPU_V8_WEAK void osEE_cortex_m_mpu_disable(void)
+{
+    osEE_cortex_m_mpu_v8_disable();
+}
+
+OSEE_MPU_V8_WEAK OsEE_bool osEE_cortex_m_mpu_set_region(uint8_t region,
+                                                        uintptr_t base,
+                                                        uint32_t size,
+                                                        uint32_t attr)
+{
+    return osEE_cortex_m_mpu_v8_set_region(region, base, size, attr);
+}
+
+OSEE_MPU_V8_WEAK OsEE_bool osEE_cortex_m_mpu_switch_app(uint8_t app_id,
+                                                       OsEE_bool enable)
+{
+    if (enable == OSEE_TRUE) {
+        osEE_cortex_m_mpu_v8_enable();
+    } else {
+        osEE_cortex_m_mpu_v8_disable();
+    }
+    (void)app_id;
     return OSEE_TRUE;
 }

@@ -46,6 +46,11 @@ void osEE_cortex_m_st_set_cmp(uint8_t st_dev, uint32_t value)
     }
 }
 
+void osEE_cortex_m_st_set_timeout(uint8_t st_dev, uint32_t value)
+{
+    osEE_cortex_m_st_set_cmp(st_dev, value);
+}
+
 void osEE_cortex_m_st_init(void)
 {
     uint8_t i;
@@ -78,7 +83,7 @@ void osEE_cortex_m_st_system_timer_init(void)
     osEE_cortex_m_configure_isr(OSEE_S32K3XX_STM0_IRQ, 0x40U, OSEE_TRUE);
 }
 
-typedef uint32_t StmDeltaType;
+typedef int32_t StmDeltaType;
 
 void osEE_cortex_m_st_system_timer_handler(uint8_t st_dev, uint32_t timeout,
                                            uint32_t delta)
@@ -95,15 +100,15 @@ void osEE_cortex_m_st_system_timer_handler(uint8_t st_dev, uint32_t timeout,
             osEE_counter_increment(p_cdb->p_sys_counter_db);
         }
         curr = osEE_cortex_m_st_get_cnt(st_dev);
-        while (((StmDeltaType)(curr - timeout)) > delta) {
+        while (((StmDeltaType)(curr - timeout)) > (StmDeltaType)delta) {
             if ((p_cdb != NULL) && (p_cdb->p_sys_counter_db != NULL)) {
                 osEE_counter_increment(p_cdb->p_sys_counter_db);
             }
             ++lost_ticks;
             timeout += delta;
         }
-        osEE_cortex_m_st_set_cmp(st_dev, timeout);
-    } while (((StmDeltaType)(curr - timeout)) >= 0U);
+        osEE_cortex_m_st_set_timeout(st_dev, timeout);
+    } while (((StmDeltaType)(curr - timeout)) >= 0);
     (void)lost_ticks;
     osEE_hal_end_nested_primitive(flags);
 }

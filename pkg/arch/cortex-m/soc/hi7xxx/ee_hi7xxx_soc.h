@@ -6,6 +6,9 @@
 #ifndef OSEE_HI7XXX_SOC_H
 #define OSEE_HI7XXX_SOC_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_HI7XXX)
+
 #include "ee_platform_types.h"
 #include "ee_hal.h"
 #include "ee_cortex_m_soc_override.h"
@@ -32,4 +35,7 @@ void osEE_hi7xxx_wdt_init(void);
 void osEE_hi7xxx_sleep_enter(void);
 void osEE_hi7xxx_wakeup(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_HI7XXX_SOC_H */

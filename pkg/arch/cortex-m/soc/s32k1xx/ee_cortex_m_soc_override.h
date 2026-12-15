@@ -10,6 +10,8 @@
 #define OS_EE_ARCH_CORTEX_M_S32K1XX 1
 #endif
 
+#if defined(OS_EE_ARCH_CORTEX_M_S32K1XX)
+
 #ifndef OSEE_SINGLECORE
 #define OSEE_SINGLECORE
 #endif
@@ -23,4 +25,7 @@
 
 #define OSEE_S32K1XX_FEATURE_WDOG       1U
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_CORTEX_M_SOC_OVERRIDE_H */

@@ -28,9 +28,20 @@ OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_mp_internal
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_spinlock_hal.h
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_sema42.h
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_tp_hal_internal.h
-OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv7-m/ee_cortex_m_mpu_internal.h
-OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv8-m/ee_cortex_m_mpu_internal.h
+# Select exactly one ISA MPU implementation and keep its public header
+# basename unique in the flattened pulled include directory.
+ifeq ($(or $(call iseeopt, OS_EE_ARCH_CORTEX_M_S32K1XX), \
+            $(call iseeopt, OSEE_ARCH_CORTEX_M_S32K1XX)), yes)
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/nxp-s32k1xx/ee_cortex_m_mpu_internal.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/nxp-s32k1xx/ee_cortex_m_mpu_internal.c
+else ifeq ($(or $(call iseeopt, OS_EE_CORTEX_M_ARMV8_M), \
+               $(call iseeopt, OSEE_CORTEX_M_ARMV8_M)), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv8-m/ee_cortex_m_mpu_internal.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv8-m/ee_cortex_m_mpu_internal.c
+else
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv7-m/ee_cortex_m_mpu_internal.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv7-m/ee_cortex_m_mpu_internal.c
+endif
 
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_start.S
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_ctx.c
@@ -45,9 +56,6 @@ OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_irq.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_swfrt.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_mp_internal.c
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ee_cortex_m_mc_hal_internal.c
-OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv7-m/ee_cortex_m_mpu_internal.c
-OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/armv8-m/ee_cortex_m_mpu_internal.c
-OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/arch/cortex-m/ISA/nxp-s32k1xx/ee_cortex_m_mpu_internal.c
 
 ifeq ($(or $(call iseeopt, OS_EE_ARCH_CORTEX_M_S32K1XX), \
             $(call iseeopt, OSEE_ARCH_CORTEX_M_S32K1XX)), yes)

@@ -13,12 +13,20 @@
 #include "ee_oo_protection.h"
 #endif
 
+#define OSEE_CORTEX_M_CONTROL_NPRIV_BIT 0x00000001UL
+#define OSEE_CORTEX_M_CONTROL_SPSEL_BIT 0x00000002UL
+
 void osEE_cortex_m_mpu_init(void);
 void osEE_cortex_m_mpu_enable(void);
 void osEE_cortex_m_mpu_disable(void);
 OsEE_bool osEE_cortex_m_mpu_set_region(uint8_t region, uintptr_t base,
                                        uint32_t size, uint32_t attr);
 OsEE_bool osEE_cortex_m_mpu_switch_app(uint8_t app_id, OsEE_bool enable);
+
+/* User-mode MPU configuration: CONTROL.nPRIV + PSP stack selection. */
+void osEE_cortex_m_mpu_set_psp(OsEE_stack *p_psp);
+void osEE_cortex_m_mpu_enter_user_mode(void);
+void osEE_cortex_m_mpu_leave_user_mode(void);
 
 #if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
 void osEE_hal_mp_setup_ranges(OsEE_CDB *p_cdb, OsEE_TDB *p_tdb);

@@ -6,6 +6,9 @@
 #ifndef OSEE_S32K3XX_SOC_H
 #define OSEE_S32K3XX_SOC_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K3XX)
+
 #include "ee_platform_types.h"
 #include "ee_hal.h"
 #include "ee_cortex_m_soc_override.h"
@@ -42,4 +45,7 @@ void osEE_mc_me_init(void);
 void osEE_mc_cgm_init(void);
 void osEE_mc_rgm_init(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_S32K3XX_SOC_H */

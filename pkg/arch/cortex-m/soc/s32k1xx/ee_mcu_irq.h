@@ -6,6 +6,9 @@
 #ifndef OSEE_S32K1XX_MCU_IRQ_H
 #define OSEE_S32K1XX_MCU_IRQ_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K1XX)
+
 #include "ee_platform_types.h"
 
 #define OSEE_S32K1XX_IRQ_COUNT          240U
@@ -78,29 +81,32 @@
 #define OSEE_S32K1XX_CAN2_IRQ              106U
 #define OSEE_S32K1XX_CAN_ERR_IRQ           112U
 
-/* FTM0..FTM7 OVF/CH = 115..162 (6 IRQ slots per device) */
-#define OSEE_S32K1XX_FTM_OVF_IRQ(n)     (115U + ((uint32_t)(n) * 6UL))
-#define OSEE_S32K1XX_FTM_CH_IRQ(n, ch)  (116U + ((uint32_t)(n) * 6UL) + (ch))
-#define OSEE_S32K1XX_FTM0_OVF_IRQ       115U
-#define OSEE_S32K1XX_FTM0_CH0_IRQ       116U
-#define OSEE_S32K1XX_FTM0_CH1_IRQ       117U
-#define OSEE_S32K1XX_FTM0_CH2_IRQ       118U
-#define OSEE_S32K1XX_FTM0_CH3_IRQ       119U
-#define OSEE_S32K1XX_FTM0_CH4_IRQ       120U
-#define OSEE_S32K1XX_FTM1_OVF_IRQ       121U
-#define OSEE_S32K1XX_FTM1_CH0_IRQ       122U
-#define OSEE_S32K1XX_FTM1_CH1_IRQ       123U
-#define OSEE_S32K1XX_FTM1_CH2_IRQ       124U
-#define OSEE_S32K1XX_FTM1_CH3_IRQ       125U
-#define OSEE_S32K1XX_FTM1_CH4_IRQ       126U
-#define OSEE_S32K1XX_FTM2_OVF_IRQ       127U
-#define OSEE_S32K1XX_FTM3_OVF_IRQ       133U
-#define OSEE_S32K1XX_FTM4_OVF_IRQ       139U
-#define OSEE_S32K1XX_FTM5_OVF_IRQ       145U
-#define OSEE_S32K1XX_FTM6_OVF_IRQ       151U
-#define OSEE_S32K1XX_FTM7_OVF_IRQ       157U
-#define OSEE_S32K1XX_FTM7_CH4_IRQ       162U
+/* FTM0..FTM7 OVF/CH = 115..162 (5 channel slots + OVF per device).
+ * FTM0_OVF=120, FTM1_OVF=126, ..., FTM7_OVF=162. */
+#define OSEE_S32K1XX_FTM_CH_IRQ(n, ch)  (115U + ((uint32_t)(n) * 6UL) + (ch))
+#define OSEE_S32K1XX_FTM_OVF_IRQ(n)     (120U + ((uint32_t)(n) * 6UL))
+#define OSEE_S32K1XX_FTM0_CH0_IRQ       115U
+#define OSEE_S32K1XX_FTM0_CH1_IRQ       116U
+#define OSEE_S32K1XX_FTM0_CH2_IRQ       117U
+#define OSEE_S32K1XX_FTM0_CH3_IRQ       118U
+#define OSEE_S32K1XX_FTM0_CH4_IRQ       119U
+#define OSEE_S32K1XX_FTM0_OVF_IRQ       120U
+#define OSEE_S32K1XX_FTM1_CH0_IRQ       121U
+#define OSEE_S32K1XX_FTM1_CH1_IRQ       122U
+#define OSEE_S32K1XX_FTM1_CH2_IRQ       123U
+#define OSEE_S32K1XX_FTM1_CH3_IRQ       124U
+#define OSEE_S32K1XX_FTM1_CH4_IRQ       125U
+#define OSEE_S32K1XX_FTM1_OVF_IRQ       126U
+#define OSEE_S32K1XX_FTM2_OVF_IRQ       132U
+#define OSEE_S32K1XX_FTM3_OVF_IRQ       138U
+#define OSEE_S32K1XX_FTM4_OVF_IRQ       144U
+#define OSEE_S32K1XX_FTM5_OVF_IRQ       150U
+#define OSEE_S32K1XX_FTM6_OVF_IRQ       156U
+#define OSEE_S32K1XX_FTM7_OVF_IRQ       162U
 
 #define OSEE_S32K1XX_FTM_SYSTEM_TIMER   OSEE_S32K1XX_FTM0_OVF_IRQ
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_S32K1XX_MCU_IRQ_H */

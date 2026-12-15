@@ -23,18 +23,26 @@
     .equ SCB_P_PREV_SP_OFFSET, 4
 
     .macro osEE_hal_save_vcontext_m
-        /* Save callee-saved registers and LR on the current stack. */
-        stmdb sp!, {r4-r11, lr}
+        /* Reserve the full OsEE_CTX frame and store callee-saved state. */
+        sub sp, sp, #CTX_SIZE_NO_FPU
+        str r4, [sp, #0]
+        str r5, [sp, #4]
+        str r6, [sp, #8]
+        str r7, [sp, #12]
+        str r8, [sp, #16]
+        str r9, [sp, #20]
+        str r10, [sp, #24]
+        str r11, [sp, #28]
+        str lr, [sp, #CTX_LR_OFFSET]
         mrs r3, xpsr
         str r3, [sp, #CTX_XPSR_OFFSET]
-        add r3, sp, #36
+        add r3, sp, #CTX_SIZE_NO_FPU
         str r3, [sp, #CTX_SP_OFFSET]
         mrs r3, control
         str r3, [sp, #CTX_CONTROL_OFFSET]
-        /* Record previous top-of-stack and the new saved frame in SCB. */
-        ldr r3, [r2, #SCB_P_TOS_OFFSET]
-        str r3, [r2, #SCB_P_PREV_SP_OFFSET]
+        /* Record the saved frame in both SCB stack pointers. */
         str sp, [r2, #SCB_P_TOS_OFFSET]
+        str sp, [r2, #SCB_P_PREV_SP_OFFSET]
     .endm
 
     .macro osEE_hal_save_vcontext_fpu_m
@@ -47,11 +55,16 @@
 
     .macro osEE_hal_restore_vcontext_m
         ldr sp, [r1, #SCB_P_PREV_SP_OFFSET]
-        ldmia sp!, {r4-r11, lr}
-        add sp, sp, #12
-        ldr r3, [sp, #-8]
+        cmp sp, #0
+        bne 1f
+        ldr sp, [r1, #SCB_P_TOS_OFFSET]
+1:
+        ldr r12, [sp, #CTX_SP_OFFSET]
+        ldr r3, [sp, #CTX_CONTROL_OFFSET]
         msr control, r3
         isb
+        ldmia sp!, {r4-r11, lr}
+        mov sp, r12
     .endm
 
     .global osEE_hal_save_ctx_and_restore_ctx
@@ -67,9 +80,7 @@ osEE_hal_save_ctx_and_restore_ctx:
 osEE_hal_restore_ctx:
 osEE_arch_restore_ctx:
     /* r0 = p_to_tdb, r1 = p_to_scb */
-    ldr sp, [r1, #SCB_P_PREV_SP_OFFSET]
-    ldmia sp!, {r4-r11, lr}
-    msr control, r3
+    osEE_hal_restore_vcontext_m
     b osEE_scheduler_task_wrapper_restore
 
     .global osEE_hal_save_ctx_and_ready2stacked

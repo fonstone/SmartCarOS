@@ -10,6 +10,8 @@
 #define OS_EE_ARCH_CORTEX_M_S32K3XX 1
 #endif
 
+#if defined(OS_EE_ARCH_CORTEX_M_S32K3XX)
+
 #ifdef OSEE_SINGLECORE
 #undef OSEE_SINGLECORE
 #endif
@@ -37,4 +39,7 @@
 /* Multicore descriptors are selected from the SoC core ID. */
 #define OSEE_GET_CURR_CORE_OVERRIDE     1
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_CORTEX_M_SOC_OVERRIDE_H */

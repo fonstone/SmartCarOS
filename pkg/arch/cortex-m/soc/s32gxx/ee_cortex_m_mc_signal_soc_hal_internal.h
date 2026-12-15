@@ -6,6 +6,9 @@
 #ifndef OSEE_CORTEX_M_MC_SIGNAL_SOC_HAL_INTERNAL_H
 #define OSEE_CORTEX_M_MC_SIGNAL_SOC_HAL_INTERNAL_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32GXX)
+
 #include "ee_platform_types.h"
 
 #ifndef OSEE_MSCM_IIRQ_WAKE_INDEX
@@ -17,4 +20,7 @@
 
 void osEE_cortex_m_mc_hal_init(void);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_CORTEX_M_MC_SIGNAL_SOC_HAL_INTERNAL_H */

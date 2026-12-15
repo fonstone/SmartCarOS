@@ -6,6 +6,9 @@
 #ifndef OSEE_MSCM_SOC_INTERNAL_H
 #define OSEE_MSCM_SOC_INTERNAL_H
 
+#include "ee_cortex_m_soc_override.h"
+#if defined(OS_EE_ARCH_CORTEX_M_S32K3XX)
+
 #include "ee_platform_types.h"
 #include "ee_s32k3xx_soc.h"
 
@@ -25,4 +28,7 @@ void osEE_mscm_init(void);
 void osEE_mscm_signal_core(CoreIdType core, uint8_t index);
 void osEE_mscm_clear_core_irq(CoreIdType core, uint8_t index);
 
+#else
+#error Unsupported SOC!
+#endif
 #endif /* OSEE_MSCM_SOC_INTERNAL_H */

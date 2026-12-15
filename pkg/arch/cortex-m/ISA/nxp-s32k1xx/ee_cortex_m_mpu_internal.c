@@ -54,6 +54,53 @@ osEE_cortex_m_s32k1xx_mpu_set_region(uint8_t region, uintptr_t base,
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
     return OSEE_TRUE;
 }
+
+OSEE_S32K1XX_MPU_WEAK void osEE_cortex_m_mpu_init(void)
+{
+    osEE_cortex_m_s32k1xx_mpu_init();
+}
+
+OSEE_S32K1XX_MPU_WEAK void osEE_cortex_m_s32k1xx_mpu_enable(void)
+{
+    OSEE_CORTEX_M_REG32(0xE000ED94UL) = 0x5UL;
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
+}
+
+OSEE_S32K1XX_MPU_WEAK void osEE_cortex_m_s32k1xx_mpu_disable(void)
+{
+    OSEE_CORTEX_M_REG32(0xE000ED94UL) = 0UL;
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
+}
+
+OSEE_S32K1XX_MPU_WEAK void osEE_cortex_m_mpu_enable(void)
+{
+    osEE_cortex_m_s32k1xx_mpu_enable();
+}
+
+OSEE_S32K1XX_MPU_WEAK void osEE_cortex_m_mpu_disable(void)
+{
+    osEE_cortex_m_s32k1xx_mpu_disable();
+}
+
+OSEE_S32K1XX_MPU_WEAK OsEE_bool osEE_cortex_m_mpu_switch_app(uint8_t app_id,
+                                                             OsEE_bool enable)
+{
+    (void)app_id;
+    if (enable == OSEE_TRUE) {
+        osEE_cortex_m_mpu_enable();
+    } else {
+        osEE_cortex_m_mpu_disable();
+    }
+    return OSEE_TRUE;
+}
+
+OSEE_S32K1XX_MPU_WEAK OsEE_bool osEE_cortex_m_mpu_set_region(uint8_t region,
+                                                             uintptr_t base,
+                                                             uint32_t size,
+                                                             uint32_t attr)
+{
+    return osEE_cortex_m_s32k1xx_mpu_set_region(region, base, size, attr);
+}
 #else
 #error Unsupported SOC!
 #endif
