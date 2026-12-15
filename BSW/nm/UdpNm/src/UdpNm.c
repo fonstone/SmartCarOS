@@ -122,6 +122,7 @@ void UdpNm_MainFunction(void)
             } else if (++nm->timeoutTimer >= UDPNM_TIMEOUT_CYCLES) {
                 nm->state = UDPNM_STATE_READY_SLEEP;
                 nm->sleepTimer = 0U;
+                nm->pncVector = 0UL;
             } else {
                 /* 保持。 */
             }
@@ -215,7 +216,8 @@ void UdpNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
     uint32 pnc;
     uint8 i;
 
-    if ((PduInfoPtr == NULL_PTR) || (PduInfoPtr->SduDataPtr == NULL_PTR)) {
+    if ((PduInfoPtr == NULL_PTR) || (PduInfoPtr->SduDataPtr == NULL_PTR) ||
+        (PduInfoPtr->SduLength < 6U)) {
         return;
     }
 

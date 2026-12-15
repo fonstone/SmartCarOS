@@ -150,7 +150,7 @@
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
-| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c` | WSL Linux gcc 运行 42 项全通过（ASan/UBSan 通过） |
+| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c` | WSL Linux gcc 运行 43 项全通过（ASan/UBSan 通过） |
 | 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（415 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

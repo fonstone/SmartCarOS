@@ -239,6 +239,12 @@ void CanTp_MainFunction(void)
             }
             continue;
         }
+        remaining = (uint16)(tx->length - tx->offset);
+        if (remaining == 0U) {
+            tx->active = FALSE;
+            PduR_CanTpTxConfirmation(tx->pduId, NTFRSLT_OK);
+            continue;
+        }
         if ((tx->blockSize != 0U) && (tx->blockRemaining == 0U)) {
             tx->waitFc = TRUE;
             tx->waitTimer = 0U;
@@ -246,12 +252,6 @@ void CanTp_MainFunction(void)
         }
         if (tx->stMinCounter > 0U) {
             --tx->stMinCounter;
-            continue;
-        }
-        remaining = (uint16)(tx->length - tx->offset);
-        if (remaining == 0U) {
-            tx->active = FALSE;
-            PduR_CanTpTxConfirmation(tx->pduId, NTFRSLT_OK);
             continue;
         }
 
@@ -342,7 +342,7 @@ void CanTp_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
             ++rx->received;
         }
         rx->active = TRUE;
-        CanTp_SendFlowControl(RxPduId, CANTP_FS_CTS, 8U, 0U);
+        CanTp_SendFlowControl(RxPduId, CANTP_FS_CTS, 0U, 0U);
         break;
 
     case CANTP_PCI_CF:
@@ -387,13 +387,12 @@ void CanTp_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
             (PduInfoPtr->SduLength < 3U)) {
             return;
         }
-        fs = (uint8)(PduInfoPtr->SduDataPtr[1] & 0x0FU);
-        stMin = (PduInfoPtr->SduLength >= 4U) ? PduInfoPtr->SduDataPtr[3]
-                                              : 0U;
+        fs = (uint8)(PduInfoPtr->SduDataPtr[0] & 0x0FU);
+        stMin = PduInfoPtr->SduDataPtr[2];
         if (fs == CANTP_FS_CTS) {
             tx->waitFc = FALSE;
             tx->waitTimer = 0U;
-            tx->blockSize = PduInfoPtr->SduDataPtr[2];
+            tx->blockSize = PduInfoPtr->SduDataPtr[1];
             tx->blockRemaining = tx->blockSize;
             tx->stMinCycles = CanTp_StMinToCycles(stMin);
             tx->stMinCounter = 0U;

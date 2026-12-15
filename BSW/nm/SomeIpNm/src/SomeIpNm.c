@@ -30,6 +30,8 @@ static boolean SomeIpNm_Initialized;
 #define LIB_START_SEC_CODE
 #include "Lib_MemMap.h"
 
+#define SOMEIPNM_REQUESTER_ID   ((ComM_RequesterIdType)6U)
+
 static void SomeIpNm_UpdateChannel(uint8 channel, boolean desired)
 {
     if ((channel >= COMM_NUM_CHANNELS) ||
@@ -37,14 +39,14 @@ static void SomeIpNm_UpdateChannel(uint8 channel, boolean desired)
         return;
     }
     if (desired == TRUE) {
-        if (ComM_RequestComMode((ComM_UserHandleType)channel,
-                                COMM_FULL_COMMUNICATION) == E_OK) {
+        if (ComM_RequestComModeEx(channel, SOMEIPNM_REQUESTER_ID,
+                                  COMM_FULL_COMMUNICATION) == E_OK) {
             SomeIpNm_ChannelActive[channel] = TRUE;
             ++SomeIpNm_Statistics.WakeCount;
         }
     } else {
-        if (ComM_RequestComMode((ComM_UserHandleType)channel,
-                                COMM_NO_COMMUNICATION) == E_OK) {
+        if (ComM_RequestComModeEx(channel, SOMEIPNM_REQUESTER_ID,
+                                  COMM_NO_COMMUNICATION) == E_OK) {
             SomeIpNm_ChannelActive[channel] = FALSE;
             ++SomeIpNm_Statistics.SleepCount;
         }

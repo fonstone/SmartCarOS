@@ -90,7 +90,7 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 编码规范扫描 | `tools/check_standard.ps1`：415 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 42 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 43 项全通过（含 ASan/UBSan） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/Nm/CanTp |
 
 ## 6. 已知缺口（诚实登记）
@@ -104,4 +104,6 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 - 运行时：本机 Device Guard 限制执行未签名 exe；已通过 WSL/Linux 运行
   `tests/host` 全量用例与 ASan/UBSan 检查。
 - BSW：目标板仍有弱符号 HAL 待接入（CAN/LIN/Eth 收发器、PHY 链路、加密 TLS 等）；
-  IPv6 与 DoIP TLS 为编译期可裁剪项，默认关闭；量产需按项目配置扩展。
+  IPv6 与 DoIP TLS 为编译期可裁剪项，默认关闭；DoIP TLS 当前为门控占位，未实现真实 TLS 握手。
+- BSW：TcpIp 每个监听套接字保留单活动连接；DDS 提供 QoS/实体与 RTPS 序列化骨架，
+  SOME/IP 暂无 TP 分片；量产需按项目进一步扩展。

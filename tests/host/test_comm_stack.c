@@ -35,6 +35,8 @@
 /* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
 static uint8 Test_EthTxFrame[1600];
 static uint16 Test_EthTxLength;
+static uint32 Test_EthTxCount;
+static uint8 Test_EthTxTags[16];
 static boolean Test_EthLinkUp = TRUE;
 static uint8 Test_EthRxPayload[1600];
 static uint16 Test_EthRxLength;
@@ -46,6 +48,10 @@ Std_ReturnType Eth_Hal_Transmit(uint8 controller, const uint8 *data, uint16 len)
 
     (void)controller;
     Test_EthTxLength = len;
+    if (Test_EthTxCount < 16U) {
+        Test_EthTxTags[Test_EthTxCount] = (len > 14U) ? data[14] : 0U;
+    }
+    ++Test_EthTxCount;
     for (i = 0U; (i < len) && (i < (uint16)sizeof(Test_EthTxFrame)); ++i) {
         Test_EthTxFrame[i] = data[i];
     }
@@ -179,6 +185,25 @@ static void test_pdur_rx_and_tp(void)
     TEST_ASSERT_EQ(BUFREQ_OK,
                    PduR_CanTpCopyRxData(12U, &info, &bufferSize));
     PduR_CanTpRxIndication(12U, NTFRSLT_OK);
+
+    /* CanTp 下层句柄 1 应映射回源路由 12 并投递到 Dcm。 */
+    {
+        PduR_StatisticsType stats;
+        uint32 beforeDelivered = 0UL;
+
+        TEST_ASSERT_EQ(E_OK, PduR_GetStatistics(&stats));
+        beforeDelivered = stats.RxDelivered;
+        bufferSize = 0U;
+        TEST_ASSERT_EQ(BUFREQ_OK,
+                       PduR_CanTpStartOfReception(1U, &info,
+                                                  (PduLengthType)4U,
+                                                  &bufferSize));
+        TEST_ASSERT_EQ(BUFREQ_OK,
+                       PduR_CanTpCopyRxData(1U, &info, &bufferSize));
+        PduR_CanTpRxIndication(1U, NTFRSLT_OK);
+        TEST_ASSERT_EQ(E_OK, PduR_GetStatistics(&stats));
+        TEST_ASSERT(stats.RxDelivered > beforeDelivered);
+    }
 }
 
 static Com_SignalIdType Com_LastRxCallbackSignal;
@@ -477,6 +502,14 @@ static void test_ethsm_link_state(void)
 
     Test_EthLinkUp = TRUE;
     EthSM_Init();
+    TEST_ASSERT_EQ(E_OK, EthSM_GetControllerState(0U, &ctrlState));
+    TEST_ASSERT_EQ(ETHSM_CTRL_OFF, ctrlState);
+    {
+        uint8 ethMode = ETH_MODE_ACTIVE;
+
+        TEST_ASSERT_EQ(E_OK, Eth_GetControllerMode(0U, &ethMode));
+        TEST_ASSERT_EQ(ETH_MODE_DOWN, ethMode);
+    }
     TEST_ASSERT_EQ(E_OK, EthSM_RequestComMode(3U, COMM_FULL_COMMUNICATION));
     for (i = 0U; i < 4U; ++i) {
         EthSM_MainFunction();
@@ -674,7 +707,7 @@ static void test_tcpip_tcp_loopback(void)
     TcpIp_SockAddrType peer;
     uint8 txData[8] = { 0x10U, 0x20U, 0x30U, 0x40U, 0x50U, 0x60U,
                         0x70U, 0x80U };
-    uint8 rxData[16];
+    uint8 rxData[300];
     uint16 received = 0U;
     uint8 state = 0U;
     uint8 i;
@@ -730,6 +763,36 @@ static void test_tcpip_tcp_loopback(void)
     TEST_ASSERT_EQ(8U, received);
     TEST_ASSERT_EQ(0xAAU, rxData[0]);
     TEST_ASSERT_EQ(6000U, peer.port);
+
+    /* 队列仍有待发数据时关闭：先发送完数据再发 FIN。 */
+    {
+        uint8 bigData[300];
+        uint16 readTotal = 0U;
+        uint16 chunk = 0U;
+        uint16 j;
+
+        for (j = 0U; j < 300U; ++j) {
+            bigData[j] = (uint8)(j & 0xFFU);
+        }
+        TEST_ASSERT_EQ(E_OK, TcpIp_TcpTransmit(client, bigData, 300U));
+        TEST_ASSERT_EQ(E_OK, TcpIp_TcpClose(client));
+        for (i = 0U; i < 4U; ++i) {
+            TcpIp_MainFunction();
+        }
+        TEST_ASSERT_EQ(E_OK, TcpIp_ReceiveFrom(server, rxData,
+                                               sizeof(rxData), &chunk,
+                                               &peer));
+        TEST_ASSERT_EQ(256U, chunk);
+        TEST_ASSERT_MEM(bigData, rxData, 256U);
+        readTotal = (uint16)(readTotal + chunk);
+        TEST_ASSERT_EQ(E_OK, TcpIp_ReceiveFrom(server, rxData,
+                                               sizeof(rxData), &chunk,
+                                               &peer));
+        TEST_ASSERT_EQ(44U, chunk);
+        TEST_ASSERT_MEM(&bigData[256], rxData, 44U);
+        readTotal = (uint16)(readTotal + chunk);
+        TEST_ASSERT_EQ(300U, readTotal);
+    }
 
     /* 主动关闭：发送 FIN；被动端进入 CLOSE_WAIT 并关闭后，主动端进入 TIME_WAIT。 */
     TEST_ASSERT_EQ(E_OK, TcpIp_TcpClose(client));
@@ -1031,11 +1094,24 @@ static void test_someip_rpc_version(void)
                                             &outMethod, outPayload,
                                             sizeof(outPayload), &outLen));
 
-    /* 大端序列化辅助。 */
+    /* 大端序列化辅助（含字符串容量边界）。 */
     SomeIp_SerializeUint32(serialized, 0x12345678UL);
     TEST_ASSERT_EQ(0x12U, serialized[0]);
     TEST_ASSERT_EQ(0x78U, serialized[3]);
     TEST_ASSERT_EQ(0x12345678UL, SomeIp_DeserializeUint32(serialized));
+    {
+        char strOut[8];
+        TEST_ASSERT_EQ(E_NOT_OK,
+                       SomeIp_SerializeString((uint8 *)strOut, 8U,
+                                              "12345678", &outLen));
+        TEST_ASSERT_EQ(E_OK,
+                       SomeIp_SerializeString((uint8 *)strOut, 8U, "abc",
+                                              &outLen));
+        TEST_ASSERT_EQ(4U, outLen);
+        TEST_ASSERT_EQ(E_NOT_OK,
+                       SomeIp_SerializeString((uint8 *)strOut, 0U, "a",
+                                              &outLen));
+    }
 }
 
 /**
@@ -1123,6 +1199,23 @@ static void test_someip_sd_and_nm(void)
     SomeIpNm_MainFunction();
     TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
     TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+
+    /* 服务唤醒与旧应用请求方互不覆盖。 */
+    frameLen = Test_BuildSdFrame(frame, 0x01U, 0x4321U, 1U, 1U, 10UL, 0U,
+                                 TCPIP_IPV4(192U, 168U, 1U, 20U), 30500U);
+    info.SduLength = frameLen;
+    SomeIp_RxIndication(SOMEIP_SD_PDU_ID, &info);
+    SomeIpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComMode(2U, COMM_FULL_COMMUNICATION));
+    frameLen = Test_BuildSdFrame(frame, 0x01U, 0x4321U, 1U, 1U, 0UL, 0U,
+                                 TCPIP_IPV4(192U, 168U, 1U, 20U), 30500U);
+    info.SduLength = frameLen;
+    SomeIp_RxIndication(SOMEIP_SD_PDU_ID, &info);
+    SomeIpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComMode(2U, COMM_NO_COMMUNICATION));
+    ComM_MainFunction();
 }
 
 /**
@@ -1330,6 +1423,9 @@ static void test_dds_qos_rtps(void)
     TEST_ASSERT_EQ(0x15U, rtps[20]); /* DATA submessage id */
     TEST_ASSERT_EQ(E_OK, Dds_GetStatistics(&stats));
     TEST_ASSERT(stats.PublishedSamples >= 3UL);
+    TEST_ASSERT_EQ(E_NOT_OK, Dds_SerializeRtpsData(rtps, 12U, &written,
+                                                   0x03U, 0x04U, 8UL,
+                                                   sample1, 65500U));
 }
 
 /**
@@ -1354,6 +1450,43 @@ static void test_tcpip_legacy_loopback(void)
     TEST_ASSERT_EQ(4U, received);
     TEST_ASSERT_MEM(txData, rxData, 4U);
     TEST_ASSERT_EQ(E_OK, TcpIp_CloseSocket(sock));
+}
+
+/**
+ * @brief  Eth 驱动多优先级与发送环空洞顺序。
+ */
+static void test_eth_priority_ring(void)
+{
+    uint8 frame[60];
+    uint8 priorities[6] = { 1U, 1U, 7U, 3U, 0U, 5U };
+    uint8 tags[6] = { 11U, 12U, 17U, 13U, 10U, 15U };
+    uint8 i;
+
+    TEST_BEGIN("Eth priority TX ring ordering");
+
+    Det_Init();
+    Eth_Init();
+    Test_EthTxCount = 0U;
+    for (i = 0U; i < 6U; ++i) {
+        uint8 j;
+
+        for (j = 0U; j < 60U; ++j) {
+            frame[j] = 0U;
+        }
+        frame[14] = tags[i];
+        TEST_ASSERT_EQ(E_OK, Eth_TransmitWithPriority(0U, priorities[i],
+                                                      frame, 60U));
+    }
+    Eth_MainFunction();
+    TEST_ASSERT_EQ(4U, Test_EthTxCount);
+    TEST_ASSERT_EQ(17U, Test_EthTxTags[0]);
+    TEST_ASSERT_EQ(15U, Test_EthTxTags[1]);
+    TEST_ASSERT_EQ(13U, Test_EthTxTags[2]);
+    TEST_ASSERT_EQ(11U, Test_EthTxTags[3]);
+    Eth_MainFunction();
+    TEST_ASSERT_EQ(6U, Test_EthTxCount);
+    TEST_ASSERT_EQ(12U, Test_EthTxTags[4]);
+    TEST_ASSERT_EQ(10U, Test_EthTxTags[5]);
 }
 
 /**
@@ -1390,6 +1523,27 @@ static void test_udpnm_pnc_comm(void)
     ComM_MainFunction();
     TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
     TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+
+    /* PNC 超时后清除位向量并释放通道，短帧不得复用旧字节。 */
+    {
+        uint8 i;
+
+        info.SduDataPtr = nmPdu;
+        UdpNm_RxIndication(0U, &info);
+        UdpNm_MainFunction();
+        TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
+        for (i = 0U; i < 205U; ++i) {
+            UdpNm_MainFunction();
+        }
+        TEST_ASSERT_EQ(0UL, UdpNm_GetPncVector(0U));
+        ComM_MainFunction();
+        TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+        TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+        info.SduDataPtr = nmPdu;
+        info.SduLength = 4U;
+        UdpNm_RxIndication(0U, &info);
+        TEST_ASSERT_EQ(0UL, UdpNm_GetPncVector(0U));
+    }
 }
 
 /**
@@ -1399,6 +1553,7 @@ static void test_cantp_flow_canif_cancel(void)
 {
     uint8 payload[15] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U,
                           11U, 12U, 13U, 14U, 15U };
+    uint8 fcWait[3] = { 0x31U, 0x00U, 0x00U };
     uint8 fc[3] = { 0x30U, 0x00U, 0x00U };
     PduInfoType info;
     PduInfoType fcInfo;
@@ -1423,7 +1578,14 @@ static void test_cantp_flow_canif_cancel(void)
     TEST_ASSERT_EQ(0x10U, Test_CanLastData[0]);
     TEST_ASSERT_EQ(0x0FU, Test_CanLastData[1]);
 
-    /* 等待 FC：未收到 CTS 前不得发送 CF。 */
+    /* 等待 FC：WAIT 与未收到 CTS 前不得发送 CF。 */
+    CanTp_MainFunction();
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(1U, Test_CanTxCount);
+    fcInfo.SduDataPtr = fcWait;
+    fcInfo.SduMetaDataPtr = NULL_PTR;
+    fcInfo.SduLength = 3U;
+    CanTp_RxIndication(0U, &fcInfo);
     CanTp_MainFunction();
     Can_MainFunction_Write();
     TEST_ASSERT_EQ(1U, Test_CanTxCount);
@@ -1442,6 +1604,30 @@ static void test_cantp_flow_canif_cancel(void)
     TEST_ASSERT_EQ(3U, Test_CanTxCount);
     TEST_ASSERT_EQ(0x22U, Test_CanLastData[0]);
     TEST_ASSERT_EQ(15U, Test_CanLastData[2]);
+    CanTp_MainFunction();
+
+    /* 最后一帧恰好填满块且发送完成：不得等待下一个 FC。 */
+    {
+        uint8 payload13[13] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U,
+                                10U, 11U, 12U, 13U };
+        uint8 fc1[3] = { 0x30U, 0x01U, 0x00U };
+        PduInfoType info13;
+
+        info13.SduDataPtr = payload13;
+        info13.SduMetaDataPtr = NULL_PTR;
+        info13.SduLength = 13U;
+        TEST_ASSERT_EQ(E_OK, CanTp_Transmit(0U, &info13));
+        Can_MainFunction_Write();
+        fcInfo.SduDataPtr = fc1;
+        fcInfo.SduLength = 3U;
+        CanTp_RxIndication(0U, &fcInfo);
+        CanTp_MainFunction();
+        Can_MainFunction_Write();
+        CanTp_MainFunction();
+        TEST_ASSERT_EQ(E_OK, CanTp_Transmit(0U, &info13));
+        Can_MainFunction_Write();
+        CanTp_MainFunction();
+    }
 
     /* CanIf 取消发送：取消后不进入 Can 驱动发送。 */
     Test_CanTxCount = 0U;
@@ -1500,6 +1686,7 @@ void run_comm_stack_tests(void)
     test_doip_discovery_diag_tls();
     test_dds_qos_rtps();
     test_tcpip_legacy_loopback();
+    test_eth_priority_ring();
     test_udpnm_pnc_comm();
     test_cantp_flow_canif_cancel();
     test_linif_schedule();

@@ -502,15 +502,17 @@ Std_ReturnType Dds_SerializeRtpsData(uint8 *buffer, uint16 capacity,
 {
     uint8 prefix[12] = { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1U };
     uint16 total;
+    uint32 total32;
     uint16 i;
 
     if ((buffer == NULL_PTR) || (written == NULL_PTR) || (data == NULL_PTR)) {
         return E_NOT_OK;
     }
-    total = (uint16)(48U + len);
-    if (capacity < total) {
+    total32 = 48UL + (uint32)len;
+    if ((total32 > 0xFFFFUL) || ((uint32)capacity < total32)) {
         return E_NOT_OK;
     }
+    total = (uint16)total32;
     if (Dds_SerializeRtpsHeader(buffer, capacity, prefix) != E_OK) {
         return E_NOT_OK;
     }

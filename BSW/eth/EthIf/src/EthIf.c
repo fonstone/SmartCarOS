@@ -141,8 +141,9 @@ static void EthIf_DrainController(uint8 controller)
                 EthIf_TxCount[controller][p] = 0U;
                 break;
             }
-            if (Eth_TransmitWithPriority(controller, p, entry->Data,
-                                         entry->Length) != E_OK) {
+            if (Eth_TransmitWithHandle(controller, p, entry->PduId,
+                                       entry->Data,
+                                       entry->Length) != E_OK) {
                 break;
             }
             ++EthIf_Statistics[controller].TxFrames;
@@ -153,7 +154,6 @@ static void EthIf_DrainController(uint8 controller)
                         ETHIF_TX_QUEUE_DEPTH);
             count = (uint8)(EthIf_TxCount[controller][p] - 1U);
             EthIf_TxCount[controller][p] = count;
-            EthIf_TxConfirmation(entry->PduId);
         }
     }
 }
@@ -420,6 +420,7 @@ void EthIf_TxConfirmation(PduIdType TxPduId)
     if (c < ETH_NUM_CONTROLLER) {
         ++EthIf_Statistics[c].TxConfirmed;
     }
+    PduR_EthIfTxConfirmation(TxPduId);
 }
 
 Std_ReturnType EthIf_SetControllerMode(uint8 ControllerId, uint8 mode)

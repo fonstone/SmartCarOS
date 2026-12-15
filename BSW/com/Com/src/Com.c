@@ -436,6 +436,11 @@ void Com_MainFunctionTx(void)
 
         if ((cfg->mode != COM_IPDU_MODE_PERIODIC) &&
             (cfg->mode != COM_IPDU_MODE_MIXED)) {
+            if ((cfg->mode == COM_IPDU_MODE_EVENT) &&
+                (Com_IPduActive[ipdu] == TRUE) &&
+                (Com_TxPending[ipdu] == TRUE)) {
+                (void)Com_TriggerIPDUSend(ipdu);
+            }
             continue;
         }
         if ((Com_IPduActive[ipdu] == FALSE) || (cfg->cycleMs == 0U)) {

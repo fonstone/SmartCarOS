@@ -17,7 +17,10 @@
 typedef struct Eth_TxRingEntryType_tag {
     uint8   Data[ETH_MAX_FRAME_LEN];
     uint16  Length;
+    uint32  Order;
+    PduIdType Handle;
     uint8   Priority;
+    boolean HasHandle;
     boolean Used;
 } Eth_TxRingEntryType;
 
@@ -25,9 +28,8 @@ typedef struct Eth_TxRingEntryType_tag {
 #include "Lib_MemMap.h"
 
 static Eth_TxRingEntryType Eth_TxRing[ETH_NUM_CONTROLLER][ETH_TX_RING_SIZE];
-static uint8 Eth_TxHead[ETH_NUM_CONTROLLER];
-static uint8 Eth_TxTail[ETH_NUM_CONTROLLER];
 static uint8 Eth_TxCount[ETH_NUM_CONTROLLER];
+static uint32 Eth_TxNextOrder[ETH_NUM_CONTROLLER];
 static Eth_ModeType Eth_ControllerMode[ETH_NUM_CONTROLLER];
 static Eth_StatisticsType Eth_Statistics[ETH_NUM_CONTROLLER];
 static uint8 Eth_RxBuffer[ETH_MAX_FRAME_LEN];
@@ -90,10 +92,11 @@ static void Eth_FlushTxRing(uint8 controller)
         Eth_TxRing[controller][i].Used = FALSE;
         Eth_TxRing[controller][i].Length = 0U;
         Eth_TxRing[controller][i].Priority = 0U;
+        Eth_TxRing[controller][i].Order = 0UL;
+        Eth_TxRing[controller][i].HasHandle = FALSE;
     }
-    Eth_TxHead[controller] = 0U;
-    Eth_TxTail[controller] = 0U;
     Eth_TxCount[controller] = 0U;
+    Eth_TxNextOrder[controller] = 0UL;
 }
 
 void Eth_Init(void)
@@ -127,27 +130,34 @@ void Eth_DeInit(void)
 }
 
 /**
- * @brief  从环中选择优先级最高的待发帧下标。
+ * @brief  从环中选择优先级最高且最早入队的待发帧下标。
  */
-static uint8 Eth_SelectTxIndex(uint8 controller)
+static boolean Eth_SelectTxIndex(uint8 controller, uint8 *index)
 {
     uint8 i;
-    uint8 count;
-    uint8 idx;
-    uint8 bestIdx = Eth_TxTail[controller];
-    uint8 bestPriority = 0xFFU;
+    uint8 bestIdx = 0U;
+    uint8 bestPriority = 0U;
+    uint32 bestOrder = 0UL;
+    boolean found = FALSE;
 
-    count = Eth_TxCount[controller];
-    idx = Eth_TxTail[controller];
-    for (i = 0U; i < count; ++i) {
-        if ((Eth_TxRing[controller][idx].Used == TRUE) &&
-            (Eth_TxRing[controller][idx].Priority < bestPriority)) {
-            bestPriority = Eth_TxRing[controller][idx].Priority;
-            bestIdx = idx;
+    for (i = 0U; i < ETH_TX_RING_SIZE; ++i) {
+        if (Eth_TxRing[controller][i].Used == FALSE) {
+            continue;
         }
-        idx = (uint8)((idx + 1U) % ETH_TX_RING_SIZE);
+        if ((found == FALSE) ||
+            (Eth_TxRing[controller][i].Priority > bestPriority) ||
+            ((Eth_TxRing[controller][i].Priority == bestPriority) &&
+             (Eth_TxRing[controller][i].Order < bestOrder))) {
+            found = TRUE;
+            bestIdx = i;
+            bestPriority = Eth_TxRing[controller][i].Priority;
+            bestOrder = Eth_TxRing[controller][i].Order;
+        }
     }
-    return bestIdx;
+    if (found == TRUE) {
+        *index = bestIdx;
+    }
+    return found;
 }
 
 void Eth_MainFunction(void)
@@ -173,22 +183,21 @@ void Eth_MainFunction(void)
         if (linkUp == TRUE) {
             burst = 0U;
             while ((Eth_TxCount[c] > 0U) && (burst < ETH_TX_BURST)) {
-                txIdx = Eth_SelectTxIndex(c);
-                entry = &Eth_TxRing[c][txIdx];
-                if (entry->Used == FALSE) {
+                if (Eth_SelectTxIndex(c, &txIdx) == FALSE) {
                     Eth_FlushTxRing(c);
                     break;
                 }
+                entry = &Eth_TxRing[c][txIdx];
                 if (Eth_Hal_Transmit(c, entry->Data, entry->Length) != E_OK) {
                     break;
                 }
                 ++Eth_Statistics[c].TxFrames;
                 Eth_Statistics[c].TxBytes += (uint32)entry->Length;
-                entry->Used = FALSE;
-                if (txIdx == Eth_TxTail[c]) {
-                    Eth_TxTail[c] =
-                        (uint8)((Eth_TxTail[c] + 1U) % ETH_TX_RING_SIZE);
+                if (entry->HasHandle == TRUE) {
+                    EthIf_TxConfirmation(entry->Handle);
+                    entry->HasHandle = FALSE;
                 }
+                entry->Used = FALSE;
                 --Eth_TxCount[c];
                 ++burst;
             }
@@ -210,11 +219,13 @@ void Eth_MainFunction(void)
     }
 }
 
-Std_ReturnType Eth_TransmitWithPriority(uint8 controller, uint8 priority,
-                                        const uint8 *data, uint16 len)
+static Std_ReturnType Eth_TransmitInternal(uint8 controller, uint8 priority,
+                                           const uint8 *data, uint16 len,
+                                           boolean hasHandle, PduIdType handle)
 {
-    Eth_TxRingEntryType *entry;
-    uint16 i;
+    Eth_TxRingEntryType *entry = NULL_PTR;
+    uint8 i;
+    uint16 j;
 
     if (Eth_Initialized == FALSE) {
         BSW_DET_REPORT(BSW_MODULE_ID_ETH, BSW_API_TRANSMIT, BSW_E_PARAM_UNINIT);
@@ -243,17 +254,42 @@ Std_ReturnType Eth_TransmitWithPriority(uint8 controller, uint8 priority,
         return E_NOT_OK;
     }
 
-    entry = &Eth_TxRing[controller][Eth_TxHead[controller]];
-    for (i = 0U; i < len; ++i) {
-        entry->Data[i] = data[i];
+    for (i = 0U; i < ETH_TX_RING_SIZE; ++i) {
+        if (Eth_TxRing[controller][i].Used == FALSE) {
+            entry = &Eth_TxRing[controller][i];
+            break;
+        }
+    }
+    if (entry == NULL_PTR) {
+        ++Eth_Statistics[controller].TxDropped;
+        return E_NOT_OK;
+    }
+    for (j = 0U; j < len; ++j) {
+        entry->Data[j] = data[j];
     }
     entry->Length = len;
     entry->Priority = priority;
+    entry->Order = Eth_TxNextOrder[controller];
+    ++Eth_TxNextOrder[controller];
+    entry->Handle = handle;
+    entry->HasHandle = hasHandle;
     entry->Used = TRUE;
-    Eth_TxHead[controller] =
-        (uint8)((Eth_TxHead[controller] + 1U) % ETH_TX_RING_SIZE);
     ++Eth_TxCount[controller];
     return E_OK;
+}
+
+Std_ReturnType Eth_TransmitWithPriority(uint8 controller, uint8 priority,
+                                        const uint8 *data, uint16 len)
+{
+    return Eth_TransmitInternal(controller, priority, data, len, FALSE, 0U);
+}
+
+Std_ReturnType Eth_TransmitWithHandle(uint8 controller, uint8 priority,
+                                      PduIdType txHandle, const uint8 *data,
+                                      uint16 len)
+{
+    return Eth_TransmitInternal(controller, priority, data, len, TRUE,
+                                txHandle);
 }
 
 Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len)

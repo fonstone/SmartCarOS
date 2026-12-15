@@ -300,6 +300,60 @@ static void PduR_DispatchBusRx(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 }
 
 /**
+ * @brief  将下层 TP 句柄映射回 PduR 源路由 PDU（兼容以源 ID 直接调用）。
+ */
+static PduIdType PduR_ResolveTpSource(PduIdType id, PduR_DestType lowerTarget)
+{
+    PduIdType src;
+    uint8 i;
+
+    if (id < (PduIdType)BSW_CFG_PDUR_MAX_PDU) {
+        const PduR_SrcRouteRuntimeType *route = &PduR_SourceRoutes[id];
+
+        for (i = 0U; i < route->count; ++i) {
+            if (route->direction[i] == PDUR_DIR_RX_UPPER) {
+                return id;
+            }
+        }
+    }
+    for (src = 0U; src < (PduIdType)BSW_CFG_PDUR_MAX_PDU; ++src) {
+        const PduR_SrcRouteRuntimeType *route = &PduR_SourceRoutes[src];
+
+        for (i = 0U; i < route->count; ++i) {
+            if ((route->direction[i] == PDUR_DIR_RX_BUS) &&
+                (route->target[i] == lowerTarget) &&
+                (route->destHandleId[i] == id)) {
+                return src;
+            }
+        }
+    }
+    return id;
+}
+
+/**
+ * @brief  由下层确认句柄反查源路由并通知 Com。
+ */
+static void PduR_ConfirmUpperFromLower(PduR_DestType lowerTarget,
+                                       PduIdType lowerId,
+                                       Std_ReturnType result)
+{
+    PduIdType src;
+    uint8 i;
+
+    for (src = 0U; src < (PduIdType)BSW_CFG_PDUR_MAX_PDU; ++src) {
+        const PduR_SrcRouteRuntimeType *route = &PduR_SourceRoutes[src];
+
+        for (i = 0U; i < route->count; ++i) {
+            if ((route->direction[i] == PDUR_DIR_TX) &&
+                (route->target[i] == lowerTarget) &&
+                (route->destHandleId[i] == lowerId)) {
+                Com_TxConfirmation(src, result);
+            }
+        }
+    }
+}
+
+/**
  * @brief  从 TP 缓冲池向上层投递完整 PDU。
  */
 static void PduR_DeliverTpRx(PduIdType id, PduR_TpBufferType *buffer)
@@ -583,6 +637,7 @@ static BufReq_ReturnType PduR_TpCopyRxData(PduIdType id,
 }
 
 static BufReq_ReturnType PduR_TpCopyTxData(PduIdType id,
+                                           const PduInfoType *info,
                                            const RetryInfoType *retry,
                                            PduLengthType *availableDataPtr)
 {
@@ -596,15 +651,29 @@ static BufReq_ReturnType PduR_TpCopyTxData(PduIdType id,
         *availableDataPtr = 0U;
         return BUFREQ_E_NOT_OK;
     }
-    if (retry != NULL_PTR) {
-        if (retry->TpDataState == TP_DATARETRY) {
-            if (retry->TxTpDataCnt <= buffer->txOffset) {
-                buffer->txOffset = (PduLengthType)(buffer->txOffset -
-                                                   retry->TxTpDataCnt);
-            } else {
-                buffer->txOffset = 0U;
-            }
+    if ((retry != NULL_PTR) &&
+        (retry->TpDataState == TP_DATARETRY)) {
+        if (retry->TxTpDataCnt <= buffer->txOffset) {
+            buffer->txOffset = (PduLengthType)(buffer->txOffset -
+                                               retry->TxTpDataCnt);
+        } else {
+            buffer->txOffset = 0U;
         }
+    }
+    if ((info != NULL_PTR) && (info->SduDataPtr != NULL_PTR)) {
+        PduInfoType *mutableInfo = (PduInfoType *)info;
+        PduLengthType remaining = (buffer->txOffset < buffer->length)
+                                      ? (PduLengthType)(buffer->length -
+                                                        buffer->txOffset)
+                                      : 0U;
+        PduLengthType toCopy = (info->SduLength < remaining)
+                                   ? info->SduLength : remaining;
+        PduLengthType i;
+
+        for (i = 0U; i < toCopy; ++i) {
+            mutableInfo->SduDataPtr[i] = buffer->data[buffer->txOffset + i];
+        }
+        buffer->txOffset = (PduLengthType)(buffer->txOffset + toCopy);
     }
     *availableDataPtr = (buffer->txOffset < buffer->length)
                             ? (PduLengthType)(buffer->length - buffer->txOffset)
@@ -618,26 +687,28 @@ BufReq_ReturnType PduR_CanTpStartOfReception(PduIdType id,
                                              PduLengthType *bufferSizePtr)
 {
     (void)info;
-    return PduR_TpStartOfReception(id, TpSduLength, bufferSizePtr);
+    return PduR_TpStartOfReception(PduR_ResolveTpSource(id, PDUR_DEST_CANTP),
+                                   TpSduLength, bufferSizePtr);
 }
 
 BufReq_ReturnType PduR_CanTpCopyRxData(PduIdType id, const PduInfoType *info,
                                        PduLengthType *bufferSizePtr)
 {
-    return PduR_TpCopyRxData(id, info, bufferSizePtr);
+    return PduR_TpCopyRxData(PduR_ResolveTpSource(id, PDUR_DEST_CANTP),
+                             info, bufferSizePtr);
 }
 
 void PduR_CanTpRxIndication(PduIdType id, NotifResultType result)
 {
-    PduR_DispatchTpRxResult(id, result);
+    PduR_DispatchTpRxResult(PduR_ResolveTpSource(id, PDUR_DEST_CANTP),
+                            result);
 }
 
 BufReq_ReturnType PduR_CanTpCopyTxData(PduIdType id, const PduInfoType *info,
                                        const RetryInfoType *retry,
                                        PduLengthType *availableDataPtr)
 {
-    (void)info;
-    return PduR_TpCopyTxData(id, retry, availableDataPtr);
+    return PduR_TpCopyTxData(id, info, retry, availableDataPtr);
 }
 
 void PduR_CanTpTxConfirmation(PduIdType id, NotifResultType result)
@@ -661,26 +732,27 @@ BufReq_ReturnType PduR_SoAdStartOfReception(PduIdType id,
                                             PduLengthType *bufferSizePtr)
 {
     (void)info;
-    return PduR_TpStartOfReception(id, TpSduLength, bufferSizePtr);
+    return PduR_TpStartOfReception(PduR_ResolveTpSource(id, PDUR_DEST_SOAD),
+                                   TpSduLength, bufferSizePtr);
 }
 
 BufReq_ReturnType PduR_SoAdCopyRxData(PduIdType id, const PduInfoType *info,
                                       PduLengthType *bufferSizePtr)
 {
-    return PduR_TpCopyRxData(id, info, bufferSizePtr);
+    return PduR_TpCopyRxData(PduR_ResolveTpSource(id, PDUR_DEST_SOAD), info,
+                             bufferSizePtr);
 }
 
 void PduR_SoAdTpRxIndication(PduIdType id, NotifResultType result)
 {
-    PduR_DispatchTpRxResult(id, result);
+    PduR_DispatchTpRxResult(PduR_ResolveTpSource(id, PDUR_DEST_SOAD), result);
 }
 
 BufReq_ReturnType PduR_SoAdCopyTxData(PduIdType id, const PduInfoType *info,
                                       const RetryInfoType *retry,
                                       PduLengthType *availableDataPtr)
 {
-    (void)info;
-    return PduR_TpCopyTxData(id, retry, availableDataPtr);
+    return PduR_TpCopyTxData(id, info, retry, availableDataPtr);
 }
 
 void PduR_SoAdTpTxConfirmation(PduIdType id, NotifResultType result)
@@ -695,21 +767,11 @@ void PduR_CanIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 
 void PduR_CanIfTxConfirmation(PduIdType TxPduId, NotifResultType result)
 {
-    const PduR_SrcRouteRuntimeType *route;
-    uint8 i;
-
-    if ((PduR_Initialized == FALSE) ||
-        (TxPduId >= (PduIdType)BSW_CFG_PDUR_MAX_PDU)) {
+    if (PduR_Initialized == FALSE) {
         return;
     }
-    route = &PduR_SourceRoutes[TxPduId];
-    for (i = 0U; i < route->count; ++i) {
-        if ((route->direction[i] == PDUR_DIR_TX) &&
-            (route->target[i] == PDUR_DEST_CANIF)) {
-            Com_TxConfirmation(route->destHandleId[i],
+    PduR_ConfirmUpperFromLower(PDUR_DEST_CANIF, TxPduId,
                                (result == NTFRSLT_OK) ? E_OK : E_NOT_OK);
-        }
-    }
 }
 
 void PduR_LinIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
@@ -719,21 +781,11 @@ void PduR_LinIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 
 void PduR_LinIfTxConfirmation(PduIdType TxPduId, NotifResultType result)
 {
-    const PduR_SrcRouteRuntimeType *route;
-    uint8 i;
-
-    if ((PduR_Initialized == FALSE) ||
-        (TxPduId >= (PduIdType)BSW_CFG_PDUR_MAX_PDU)) {
+    if (PduR_Initialized == FALSE) {
         return;
     }
-    route = &PduR_SourceRoutes[TxPduId];
-    for (i = 0U; i < route->count; ++i) {
-        if ((route->direction[i] == PDUR_DIR_TX) &&
-            (route->target[i] == PDUR_DEST_LINIF)) {
-            Com_TxConfirmation(route->destHandleId[i],
+    PduR_ConfirmUpperFromLower(PDUR_DEST_LINIF, TxPduId,
                                (result == NTFRSLT_OK) ? E_OK : E_NOT_OK);
-        }
-    }
 }
 
 void PduR_EthIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
@@ -743,20 +795,10 @@ void PduR_EthIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 
 void PduR_EthIfTxConfirmation(PduIdType TxPduId)
 {
-    const PduR_SrcRouteRuntimeType *route;
-    uint8 i;
-
-    if ((PduR_Initialized == FALSE) ||
-        (TxPduId >= (PduIdType)BSW_CFG_PDUR_MAX_PDU)) {
+    if (PduR_Initialized == FALSE) {
         return;
     }
-    route = &PduR_SourceRoutes[TxPduId];
-    for (i = 0U; i < route->count; ++i) {
-        if ((route->direction[i] == PDUR_DIR_TX) &&
-            (route->target[i] == PDUR_DEST_ETHIF)) {
-            Com_TxConfirmation(route->destHandleId[i], E_OK);
-        }
-    }
+    PduR_ConfirmUpperFromLower(PDUR_DEST_ETHIF, TxPduId, E_OK);
 }
 
 void PduR_SoAdRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
@@ -766,20 +808,10 @@ void PduR_SoAdRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 
 void PduR_SoAdTxConfirmation(PduIdType TxPduId)
 {
-    const PduR_SrcRouteRuntimeType *route;
-    uint8 i;
-
-    if ((PduR_Initialized == FALSE) ||
-        (TxPduId >= (PduIdType)BSW_CFG_PDUR_MAX_PDU)) {
+    if (PduR_Initialized == FALSE) {
         return;
     }
-    route = &PduR_SourceRoutes[TxPduId];
-    for (i = 0U; i < route->count; ++i) {
-        if ((route->direction[i] == PDUR_DIR_TX) &&
-            (route->target[i] == PDUR_DEST_SOAD)) {
-            Com_TxConfirmation(route->destHandleId[i], E_OK);
-        }
-    }
+    PduR_ConfirmUpperFromLower(PDUR_DEST_SOAD, TxPduId, E_OK);
 }
 
 Std_ReturnType PduR_EnableRouting(PduIdType srcPdu, boolean enable)

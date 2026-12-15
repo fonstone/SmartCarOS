@@ -316,8 +316,6 @@ static void DoIP_HandleRoutingActivation(uint8 connection, const uint8 *payload,
         responseCode = DOIP_RA_UNKNOWN_SOURCE;
     } else if ((activationType != 0x00U) && (activationType != 0xE0U)) {
         responseCode = DOIP_RA_UNSUPPORTED_ACTIVATION_TYPE;
-    } else if (DoIP_TlsEnabled == TRUE) {
-        responseCode = DOIP_RA_SUCCESS;
     } else {
         context->TesterAddress = testerAddress;
         context->RoutingActivated = TRUE;
@@ -357,11 +355,14 @@ static void DoIP_HandleDiagnostic(uint8 connection, const uint8 *payload,
                                       DOIP_DIAG_NACK_TOO_LARGE);
         return;
     }
+    if ((context->RoutingActivated == FALSE) ||
+        (context->State != DOIP_CONNECTION_STATE_ACTIVE)) {
+        (void)DoIP_SendDiagnosticNack(connection, testerAddress,
+                                      DOIP_DIAG_NACK_INVALID_SOURCE);
+        return;
+    }
 
     ++DoIP_Statistics.DiagnosticMessages;
-    context->TesterAddress = testerAddress;
-    context->RoutingActivated = TRUE;
-    context->State = DOIP_CONNECTION_STATE_ACTIVE;
     context->InactivityTimer = 0UL;
 
     (void)DoIP_SendDiagnosticAck(connection, testerAddress, 0x00U);
@@ -425,6 +426,7 @@ void DoIP_MainFunction(void)
         if (DoIP_Connections[i].InactivityTimer >= DoIP_InactivityTimeout) {
             DoIP_CloseConnection(&DoIP_Connections[i]);
             ++DoIP_Statistics.Timeouts;
+            (void)SoAd_CloseConnection(DOIP_PDU_ID);
         }
     }
 
@@ -553,6 +555,9 @@ void DoIP_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
         return;
     }
     ++DoIP_Statistics.RxFrames;
+    if (isUdp == FALSE) {
+        DoIP_Connections[connection].InactivityTimer = 0UL;
+    }
     payload = &frame[DOIP_HEADER_LENGTH];
     payloadSize = (uint16)payloadLength;
 

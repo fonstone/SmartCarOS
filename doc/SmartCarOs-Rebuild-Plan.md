@@ -75,7 +75,7 @@
 | `tools/build_host.ps1` | 81 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | `tools/check_syntax.ps1` | 81 个 LIB/BSW 源文件，0 失败 |
 | `tools/check_standard.ps1` | 415 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
-| WSL 主机测试 | 42 项全通过（含 ASan/UBSan） |
+| WSL 主机测试 | 43 项全通过（含 ASan/UBSan） |
 | `tools/check_cortex_m_syntax.ps1` | 98 个 Cortex-M/ISA/SoC 文件，0 失败 |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |

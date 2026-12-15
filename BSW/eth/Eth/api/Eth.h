@@ -10,6 +10,7 @@
 #define ETH_H
 
 #include "Std_Types.h"
+#include "ComStack_Types.h"
 #include "Bsw_Config.h"
 
 #ifdef __cplusplus
@@ -70,6 +71,13 @@ Std_ReturnType Eth_Transmit(uint8 controller, const uint8 *data, uint16 len);
  */
 Std_ReturnType Eth_TransmitWithPriority(uint8 controller, uint8 priority,
                                         const uint8 *data, uint16 len);
+
+/**
+ * @brief  带优先级与发送确认句柄发送一帧（HAL 完成时回调 EthIf_TxConfirmation）。
+ */
+Std_ReturnType Eth_TransmitWithHandle(uint8 controller, uint8 priority,
+                                      PduIdType txHandle,
+                                      const uint8 *data, uint16 len);
 
 /** @brief 设置控制器模式。 */
 Std_ReturnType Eth_SetControllerMode(uint8 controller, uint8 mode);

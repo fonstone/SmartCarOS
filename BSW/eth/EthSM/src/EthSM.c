@@ -63,6 +63,7 @@ void EthSM_Init(void)
         EthSM_StartupCounter[n] = 0U;
     }
     for (c = 0U; c < ETHSM_NUM_CONTROLLERS; ++c) {
+        (void)EthIf_SetControllerMode(c, ETH_MODE_DOWN);
         EthSM_ControllerMode[c] = ETH_MODE_DOWN;
         EthSM_ControllerState[c] = ETHSM_CTRL_OFF;
     }

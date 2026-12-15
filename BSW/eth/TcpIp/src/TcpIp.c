@@ -22,6 +22,8 @@
 #define TCPIP_TCP_RST           ((uint8)0x04U)
 #define TCPIP_TCP_PSH           ((uint8)0x08U)
 #define TCPIP_TCP_ACK           ((uint8)0x10U)
+#define TCPIP_ARP_PENDING_AGE   ((uint16)300U)
+#define TCPIP_FIN_WAIT_2_LIMIT  ((uint16)500U)
 
 typedef struct TcpIp_SegmentType_tag {
     uint8   Data[TCPIP_SOCKET_BUFFER_SIZE];
@@ -58,10 +60,12 @@ typedef struct TcpIp_SocketType_tag {
     uint32                RcvWnd;
     boolean               TcpInFlight;
     boolean               TcpFinInFlight;
+    boolean               ClosePending;
     uint32                TcpFinSeq;
     uint16                RetransTimer;
     uint8                 RetransCount;
     uint16                SynTimer;
+    uint16                FinWaitTimer;
     uint8                 TimeWaitTimer;
     boolean               CloseNotified;
     TcpIp_SocketCallbackType Callback;
@@ -78,6 +82,7 @@ typedef struct TcpIp_ArpEntryType_tag {
 typedef struct TcpIp_ArpPendingType_tag {
     uint8   Data[TCPIP_MTU];
     uint16  Length;
+    uint16  Age;
     uint32  NextHop;
     boolean Used;
 } TcpIp_ArpPendingType;
@@ -257,10 +262,12 @@ static void TcpIp_ResetSocket(TcpIp_SocketType *socket)
     socket->RcvWnd = 1024UL;
     socket->TcpInFlight = FALSE;
     socket->TcpFinInFlight = FALSE;
+    socket->ClosePending = FALSE;
     socket->TcpFinSeq = 0UL;
     socket->RetransTimer = 0U;
     socket->RetransCount = 0U;
     socket->SynTimer = 0U;
+    socket->FinWaitTimer = 0U;
     socket->TimeWaitTimer = 0U;
     socket->CloseNotified = FALSE;
     socket->Callback = NULL_PTR;
@@ -274,12 +281,15 @@ static void TcpIp_UpdateArpEntry(uint32 ip, const uint8 *mac, boolean isStatic)
 {
     uint8 i;
     uint8 slot = TCPIP_ARP_CACHE_SIZE;
+    uint8 oldestSlot = TCPIP_ARP_CACHE_SIZE;
     uint16 oldestAge = 0U;
-    uint8 oldestSlot = 0U;
 
     for (i = 0U; i < TCPIP_ARP_CACHE_SIZE; ++i) {
         if ((TcpIp_ArpCache[i].Valid == TRUE) &&
             (TcpIp_ArpCache[i].Ip == ip)) {
+            if ((TcpIp_ArpCache[i].Static == TRUE) && (isStatic == FALSE)) {
+                return;
+            }
             TcpIp_CopyBytes(TcpIp_ArpCache[i].Mac, mac, 6U);
             TcpIp_ArpCache[i].Age = 0U;
             if (isStatic == TRUE) {
@@ -291,17 +301,22 @@ static void TcpIp_UpdateArpEntry(uint32 ip, const uint8 *mac, boolean isStatic)
             if (slot == TCPIP_ARP_CACHE_SIZE) {
                 slot = i;
             }
-        } else if ((TcpIp_ArpCache[i].Static == FALSE) &&
-                   ((slot == TCPIP_ARP_CACHE_SIZE) ||
-                    (TcpIp_ArpCache[i].Age >= oldestAge))) {
-            if (TcpIp_ArpCache[i].Age >= oldestAge) {
-                oldestAge = TcpIp_ArpCache[i].Age;
+        } else if (TcpIp_ArpCache[i].Static == FALSE) {
+            if ((oldestSlot == TCPIP_ARP_CACHE_SIZE) ||
+                (TcpIp_ArpCache[i].Age >= oldestAge)) {
                 oldestSlot = i;
+                oldestAge = TcpIp_ArpCache[i].Age;
             }
         }
     }
     if (slot == TCPIP_ARP_CACHE_SIZE) {
-        slot = oldestSlot;
+        if (oldestSlot != TCPIP_ARP_CACHE_SIZE) {
+            slot = oldestSlot;
+        } else if (isStatic == TRUE) {
+            slot = 0U;
+        } else {
+            return;
+        }
     }
     TcpIp_ArpCache[slot].Ip = ip;
     TcpIp_CopyBytes(TcpIp_ArpCache[slot].Mac, mac, 6U);
@@ -485,16 +500,31 @@ static Std_ReturnType TcpIp_SendIpv4Frame(uint32 dstIp, const uint8 *packet,
     }
 
     ++TcpIp_Statistics.ArpMisses;
-    for (i = 0U; i < TCPIP_ARP_PENDING_COUNT; ++i) {
-        if (TcpIp_ArpPending[i].Used == FALSE) {
-            TcpIp_CopyBytes(TcpIp_ArpPending[i].Data, packet, len);
-            TcpIp_ArpPending[i].Length = len;
-            TcpIp_ArpPending[i].NextHop = nextHop;
-            TcpIp_ArpPending[i].Used = TRUE;
-            return TcpIp_SendArpRequest(nextHop);
+    {
+        uint8 slot = TCPIP_ARP_PENDING_COUNT;
+        uint8 oldestSlot = 0U;
+        uint16 oldestAge = 0U;
+
+        for (i = 0U; i < TCPIP_ARP_PENDING_COUNT; ++i) {
+            if (TcpIp_ArpPending[i].Used == FALSE) {
+                slot = i;
+                break;
+            }
+            if ((i == 0U) || (TcpIp_ArpPending[i].Age >= oldestAge)) {
+                oldestAge = TcpIp_ArpPending[i].Age;
+                oldestSlot = i;
+            }
         }
+        if (slot >= TCPIP_ARP_PENDING_COUNT) {
+            slot = oldestSlot;
+        }
+        TcpIp_CopyBytes(TcpIp_ArpPending[slot].Data, packet, len);
+        TcpIp_ArpPending[slot].Length = len;
+        TcpIp_ArpPending[slot].Age = 0U;
+        TcpIp_ArpPending[slot].NextHop = nextHop;
+        TcpIp_ArpPending[slot].Used = TRUE;
+        return TcpIp_SendArpRequest(nextHop);
     }
-    return E_NOT_OK;
 }
 
 static Std_ReturnType TcpIp_IpTransmit(uint32 dstIp, uint8 protocol,
@@ -665,9 +695,29 @@ static void TcpIp_CloseInternal(TcpIp_SockIdType sockId, boolean notify)
     sock->Used = FALSE;
     sock->TcpInFlight = FALSE;
     sock->TcpFinInFlight = FALSE;
+    sock->ClosePending = FALSE;
     sock->RetransTimer = 0U;
     sock->RetransCount = 0U;
     sock->SynTimer = 0U;
+    sock->FinWaitTimer = 0U;
+}
+
+static void TcpIp_SendFinPacket(TcpIp_SocketType *sock,
+                                TcpIp_SocketStateType nextState)
+{
+    sock->TcpFinSeq = sock->SndNxt;
+    sock->SndNxt++;
+    sock->TcpFinInFlight = TRUE;
+    sock->ClosePending = FALSE;
+    sock->RetransTimer = 0U;
+    sock->RetransCount = 0U;
+    sock->State = nextState;
+    if (nextState == TCPIP_SOCKET_STATE_FIN_WAIT_1) {
+        sock->FinWaitTimer = 0U;
+    }
+    (void)TcpIp_SendTcpSegment(sock,
+                               (uint8)(TCPIP_TCP_FIN | TCPIP_TCP_ACK),
+                               sock->TcpFinSeq, sock->RcvNxt, NULL_PTR, 0U);
 }
 
 static void TcpIp_ServiceTcpTx(TcpIp_SockIdType sockId)
@@ -800,7 +850,9 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
     }
 
     if ((flags & TCPIP_TCP_RST) != 0U) {
-        TcpIp_CloseInternal(sockId, TRUE);
+        if (sock->State != TCPIP_SOCKET_STATE_LISTEN) {
+            TcpIp_CloseInternal(sockId, TRUE);
+        }
         return;
     }
 
@@ -868,6 +920,7 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
             sock->SndUna = ack;
             if (sock->State == TCPIP_SOCKET_STATE_FIN_WAIT_1) {
                 sock->State = TCPIP_SOCKET_STATE_FIN_WAIT_2;
+                sock->FinWaitTimer = 0U;
             } else if (sock->State == TCPIP_SOCKET_STATE_LAST_ACK) {
                 TcpIp_CloseInternal(sockId, TRUE);
                 return;
@@ -913,6 +966,7 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
             switch (sock->State) {
             case TCPIP_SOCKET_STATE_ESTABLISHED:
                 sock->State = TCPIP_SOCKET_STATE_CLOSE_WAIT;
+                sock->ClosePending = FALSE;
                 (void)TcpIp_SendTcpSegment(sock, TCPIP_TCP_ACK, sock->SndNxt,
                                            sock->RcvNxt, NULL_PTR, 0U);
                 TcpIp_NotifyClosed(sockId);
@@ -920,6 +974,7 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
             case TCPIP_SOCKET_STATE_FIN_WAIT_1:
             case TCPIP_SOCKET_STATE_FIN_WAIT_2:
                 sock->State = TCPIP_SOCKET_STATE_TIME_WAIT;
+                sock->ClosePending = FALSE;
                 sock->TimeWaitTimer = TCPIP_TIME_WAIT_CYCLES;
                 (void)TcpIp_SendTcpSegment(sock, TCPIP_TCP_ACK, sock->SndNxt,
                                            sock->RcvNxt, NULL_PTR, 0U);
@@ -941,6 +996,16 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
     if ((sock->Used == TRUE) &&
         (sock->State == TCPIP_SOCKET_STATE_ESTABLISHED)) {
         TcpIp_ServiceTcpTx(sockId);
+    }
+    if ((sock->Used == TRUE) && (sock->ClosePending == TRUE) &&
+        (sock->TcpInFlight == FALSE) && (sock->TxCount == 0U)) {
+        if (sock->State == TCPIP_SOCKET_STATE_ESTABLISHED) {
+            TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_FIN_WAIT_1);
+        } else if (sock->State == TCPIP_SOCKET_STATE_CLOSE_WAIT) {
+            TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_LAST_ACK);
+        } else {
+            /* 保持当前状态。 */
+        }
     }
 }
 
@@ -1004,7 +1069,9 @@ static void TcpIp_HandleIpv4(const uint8 *packet, uint16 len)
     srcIp = TcpIp_ReadBe32(&packet[12]);
     dstIp = TcpIp_ReadBe32(&packet[16]);
     if ((dstIp != TcpIp_LocalIp) && (dstIp != TCPIP_BROADCAST_IP) &&
-        (dstIp != TCPIP_IPV4(127U, 0U, 0U, 1U))) {
+        (dstIp != TCPIP_IPV4(127U, 0U, 0U, 1U)) &&
+        (TcpIp_IsBroadcast(dstIp) == FALSE) &&
+        (TcpIp_IsMulticast(dstIp) == FALSE)) {
         ++TcpIp_Statistics.IpDropped;
         return;
     }
@@ -1124,7 +1191,9 @@ void TcpIp_Init(void)
 {
     uint8 i;
 
-    EthIf_Init();
+    if (EthIf_IsInitialized() == FALSE) {
+        EthIf_Init();
+    }
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_IPV4, TcpIp_RxIndication);
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_ARP, TcpIp_RxIndication);
 
@@ -1140,6 +1209,7 @@ void TcpIp_Init(void)
     for (i = 0U; i < TCPIP_ARP_PENDING_COUNT; ++i) {
         TcpIp_ArpPending[i].Used = FALSE;
         TcpIp_ArpPending[i].Length = 0U;
+        TcpIp_ArpPending[i].Age = 0U;
         TcpIp_ArpPending[i].NextHop = 0UL;
     }
     TcpIp_LocalIp = TCPIP_LOCAL_IP;
@@ -1194,6 +1264,14 @@ void TcpIp_MainFunction(void)
             ++TcpIp_ArpCache[i].Age;
             if (TcpIp_ArpCache[i].Age >= TCPIP_ARP_AGING_CYCLES) {
                 TcpIp_ArpCache[i].Valid = FALSE;
+            }
+        }
+    }
+    for (i = 0U; i < TCPIP_ARP_PENDING_COUNT; ++i) {
+        if (TcpIp_ArpPending[i].Used == TRUE) {
+            ++TcpIp_ArpPending[i].Age;
+            if (TcpIp_ArpPending[i].Age >= TCPIP_ARP_PENDING_AGE) {
+                TcpIp_ArpPending[i].Used = FALSE;
             }
         }
     }
@@ -1278,6 +1356,22 @@ void TcpIp_MainFunction(void)
                 }
             } else {
                 TcpIp_ServiceTcpTx(i);
+            }
+            if ((sock->Used == TRUE) && (sock->ClosePending == TRUE) &&
+                (sock->TcpInFlight == FALSE) && (sock->TxCount == 0U) &&
+                (sock->State == TCPIP_SOCKET_STATE_ESTABLISHED)) {
+                TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_FIN_WAIT_1);
+            }
+        } else if (sock->State == TCPIP_SOCKET_STATE_CLOSE_WAIT) {
+            if ((sock->ClosePending == TRUE) && (sock->TcpInFlight == FALSE) &&
+                (sock->TxCount == 0U)) {
+                TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_LAST_ACK);
+            }
+        } else if (sock->State == TCPIP_SOCKET_STATE_FIN_WAIT_2) {
+            ++sock->FinWaitTimer;
+            if (sock->FinWaitTimer >= TCPIP_FIN_WAIT_2_LIMIT) {
+                TcpIp_CloseInternal(i, TRUE);
+                continue;
             }
         } else if ((sock->State == TCPIP_SOCKET_STATE_FIN_WAIT_1) ||
                    (sock->State == TCPIP_SOCKET_STATE_LAST_ACK)) {
@@ -1701,8 +1795,10 @@ Std_ReturnType TcpIp_Connect(TcpIp_SockIdType sockId,
     sock->RcvNxt = 0UL;
     sock->TcpInFlight = FALSE;
     sock->TcpFinInFlight = FALSE;
+    sock->ClosePending = FALSE;
     sock->SynTimer = 0U;
     sock->RetransCount = 0U;
+    sock->FinWaitTimer = 0U;
     sock->CloseNotified = FALSE;
     sock->State = TCPIP_SOCKET_STATE_SYN_SENT;
     return TcpIp_SendTcpSegment(sock, TCPIP_TCP_SYN, sock->SndUna, 0UL,
@@ -1731,7 +1827,6 @@ Std_ReturnType TcpIp_TcpListen(TcpIp_SockIdType sockId)
 Std_ReturnType TcpIp_TcpClose(TcpIp_SockIdType sockId)
 {
     TcpIp_SocketType *sock;
-    Std_ReturnType ret;
 
     if ((TcpIp_Initialized == FALSE) ||
         (sockId >= (uint16)TCPIP_NUM_SOCKETS)) {
@@ -1744,28 +1839,20 @@ Std_ReturnType TcpIp_TcpClose(TcpIp_SockIdType sockId)
         return E_NOT_OK;
     }
     if (sock->State == TCPIP_SOCKET_STATE_ESTABLISHED) {
-        sock->TcpFinSeq = sock->SndNxt;
-        sock->SndNxt++;
-        sock->TcpFinInFlight = TRUE;
-        sock->RetransTimer = 0U;
-        sock->RetransCount = 0U;
-        sock->State = TCPIP_SOCKET_STATE_FIN_WAIT_1;
-        ret = TcpIp_SendTcpSegment(sock,
-                                   (uint8)(TCPIP_TCP_FIN | TCPIP_TCP_ACK),
-                                   sock->TcpFinSeq, sock->RcvNxt, NULL_PTR, 0U);
-        return ret;
+        if ((sock->TxCount > 0U) || (sock->TcpInFlight == TRUE)) {
+            sock->ClosePending = TRUE;
+            return E_OK;
+        }
+        TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_FIN_WAIT_1);
+        return E_OK;
     }
     if (sock->State == TCPIP_SOCKET_STATE_CLOSE_WAIT) {
-        sock->TcpFinSeq = sock->SndNxt;
-        sock->SndNxt++;
-        sock->TcpFinInFlight = TRUE;
-        sock->RetransTimer = 0U;
-        sock->RetransCount = 0U;
-        sock->State = TCPIP_SOCKET_STATE_LAST_ACK;
-        ret = TcpIp_SendTcpSegment(sock,
-                                   (uint8)(TCPIP_TCP_FIN | TCPIP_TCP_ACK),
-                                   sock->TcpFinSeq, sock->RcvNxt, NULL_PTR, 0U);
-        return ret;
+        if ((sock->TxCount > 0U) || (sock->TcpInFlight == TRUE)) {
+            sock->ClosePending = TRUE;
+            return E_OK;
+        }
+        TcpIp_SendFinPacket(sock, TCPIP_SOCKET_STATE_LAST_ACK);
+        return E_OK;
     }
     if ((sock->State == TCPIP_SOCKET_STATE_FIN_WAIT_1) ||
         (sock->State == TCPIP_SOCKET_STATE_FIN_WAIT_2) ||

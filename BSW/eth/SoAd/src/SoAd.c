@@ -225,7 +225,15 @@ void SoAd_Init(void)
 {
     uint8 i;
     PduIdType pdu;
+    SoAd_RxHandlerType savedHandlers[SOAD_NUM_PDU];
+    SoAd_ConnectionCallbackType savedCallbacks[SOAD_NUM_SOCKETS];
 
+    for (pdu = 0U; pdu < SOAD_NUM_PDU; ++pdu) {
+        savedHandlers[pdu] = SoAd_Routes[pdu].RxHandler;
+    }
+    for (i = 0U; i < (uint8)SOAD_NUM_SOCKETS; ++i) {
+        savedCallbacks[i] = SoAd_Sockets[i].Callback;
+    }
     TcpIp_Init();
     SoAd_Statistics.TxFrames = 0UL;
     SoAd_Statistics.TxErrors = 0UL;
@@ -254,9 +262,10 @@ void SoAd_Init(void)
         SoAd_Routes[pdu].hasRemote = FALSE;
         SoAd_Routes[pdu].remote.addr = 0UL;
         SoAd_Routes[pdu].remote.port = 0U;
-        SoAd_Routes[pdu].RxHandler = NULL_PTR;
+        SoAd_Routes[pdu].RxHandler = savedHandlers[pdu];
     }
     for (i = 0U; i < (uint8)SOAD_NUM_SOCKETS; ++i) {
+        SoAd_Sockets[i].Callback = savedCallbacks[i];
         (void)SoAd_OpenSocket(i);
     }
     SoAd_Initialized = TRUE;

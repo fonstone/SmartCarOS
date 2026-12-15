@@ -256,18 +256,20 @@ Std_ReturnType SomeIp_SerializeString(uint8 *buffer, uint16 capacity,
                                       const char *text, uint16 *written)
 {
     uint16 len = 0U;
+    uint16 i;
 
-    if ((buffer == NULL_PTR) || (text == NULL_PTR) || (written == NULL_PTR)) {
+    if ((buffer == NULL_PTR) || (text == NULL_PTR) ||
+        (written == NULL_PTR) || (capacity == 0U)) {
         return E_NOT_OK;
     }
-    while ((text[len] != '\0') && (len < (uint16)(capacity - 1U))) {
+    while ((len < capacity) && (text[len] != '\0')) {
         ++len;
     }
-    if ((uint16)(len + 1U) > capacity) {
+    if ((len >= capacity) || (text[len] != '\0')) {
         return E_NOT_OK;
     }
-    for (len = 0U; text[len] != '\0'; ++len) {
-        buffer[len] = (uint8)text[len];
+    for (i = 0U; i < len; ++i) {
+        buffer[i] = (uint8)text[i];
     }
     buffer[len] = 0U;
     *written = (uint16)(len + 1U);
@@ -1050,8 +1052,9 @@ void SomeIp_MainFunction(void)
             (SomeIp_RemoteServices[i].Available == TRUE) &&
             (SomeIp_RemoteServices[i].Ttl > 0UL)) {
             SomeIp_RemoteServices[i].AgeCycles++;
-            if ((SomeIp_RemoteServices[i].AgeCycles >
-                 (SomeIp_RemoteServices[i].Ttl * (1000UL / (uint32)period)))) {
+            if (((uint64)SomeIp_RemoteServices[i].AgeCycles *
+                 (uint64)period) >
+                ((uint64)SomeIp_RemoteServices[i].Ttl * 1000ULL)) {
                 SomeIp_RemoteServices[i].Available = FALSE;
             }
         }
@@ -1219,19 +1222,20 @@ Std_ReturnType SomeIp_SendRequest(uint16 serviceId, uint16 methodId,
             break;
         }
     }
-    pending = SomeIp_FindPending(serviceId, methodId, clientId, sessionId);
-    if (pending == NULL_PTR) {
-        for (i = 0U; i < SOMEIP_MAX_PENDING; ++i) {
-            if (SomeIp_Pending[i].Active == FALSE) {
-                pending = &SomeIp_Pending[i];
-                break;
+    pending = NULL_PTR;
+    if (msgType == SOMEIP_MSG_REQUEST) {
+        pending = SomeIp_FindPending(serviceId, methodId, clientId, sessionId);
+        if (pending == NULL_PTR) {
+            for (i = 0U; i < SOMEIP_MAX_PENDING; ++i) {
+                if (SomeIp_Pending[i].Active == FALSE) {
+                    pending = &SomeIp_Pending[i];
+                    break;
+                }
             }
         }
-    }
-    if ((pending == NULL_PTR) && (msgType == SOMEIP_MSG_REQUEST)) {
-        return E_NOT_OK;
-    }
-    if (pending != NULL_PTR) {
+        if (pending == NULL_PTR) {
+            return E_NOT_OK;
+        }
         pending->Active = TRUE;
         pending->ServiceId = serviceId;
         pending->MethodId = methodId;
@@ -1244,7 +1248,7 @@ Std_ReturnType SomeIp_SendRequest(uint16 serviceId, uint16 methodId,
                            SOMEIP_RET_OK, pPayload, payloadLen);
     if (ret == E_OK) {
         ++SomeIp_Statistics.TxMessages;
-    } else if (pending != NULL_PTR) {
+    } else if ((msgType == SOMEIP_MSG_REQUEST) && (pending != NULL_PTR)) {
         pending->Active = FALSE;
     }
     return ret;
