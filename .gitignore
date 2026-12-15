@@ -11,6 +11,9 @@ out/
 *.map
 *.d
 
+# 本地代理计划工作区
+.superpowers/
+
 # 编辑器/系统
 .vscode/
 .idea/

@@ -10,11 +10,13 @@ int Test_Failed;
 
 void run_lib_tests(void);
 void run_bsw_tests(void);
+void run_comm_stack_tests(void);
 
 int main(void)
 {
     run_lib_tests();
     run_bsw_tests();
+    run_comm_stack_tests();
 
     printf("\n%d tests, %d failure(s)\n", Test_Total, Test_Failed);
     return (Test_Failed == 0) ? 0 : 1;
