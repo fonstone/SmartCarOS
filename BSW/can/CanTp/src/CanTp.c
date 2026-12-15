@@ -81,7 +81,9 @@ static void CanTp_SendFlowControl(PduIdType rxPduId, uint8 flowStatus,
                        (uint8)(flowStatus & 0x0FU));
     frame[1] = blockSize;
     frame[2] = stMin;
-    (void)CanTp_SendFrame((PduIdType)CanTp_ChannelOf(rxPduId), frame, 3U);
+    if (CanIf_IsInitialized() == TRUE) {
+        (void)CanTp_SendFrame((PduIdType)CanTp_ChannelOf(rxPduId), frame, 3U);
+    }
 }
 
 /**

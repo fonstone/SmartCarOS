@@ -30,8 +30,9 @@ extern "C" {
 #define DOIP_MAX_PAYLOAD                ((uint16)(DOIP_MAX_FRAME - DOIP_HEADER_LENGTH))
 /** @brief 响应重试队列深度。 */
 #define DOIP_QUEUE_DEPTH                ((uint8)4U)
-/** @brief DoIP 使用的 SoAd PDU。 */
+/** @brief DoIP 使用的 SoAd PDU（TCP / UDP）。 */
 #define DOIP_PDU_ID                     ((PduIdType)3U)
+#define DOIP_UDP_PDU_ID                 ((PduIdType)8U)
 /** @brief 协议版本与反码。 */
 #define DOIP_PROTOCOL_VERSION           ((uint8)0x02U)
 #define DOIP_INVERSE_PROTOCOL_VERSION   ((uint8)0xFDU)
@@ -52,9 +53,27 @@ extern "C" {
 #define DOIP_PT_VEHICLE_ANNOUNCEMENT            ((uint16)0x0004U)
 #define DOIP_PT_ROUTING_ACTIVATION_REQUEST      ((uint16)0x0005U)
 #define DOIP_PT_ROUTING_ACTIVATION_RESPONSE     ((uint16)0x0006U)
+#define DOIP_PT_ALIVE_CHECK_REQUEST             ((uint16)0x0007U)
+#define DOIP_PT_ALIVE_CHECK_RESPONSE            ((uint16)0x0008U)
+#define DOIP_PT_ENTITY_STATUS_REQUEST           ((uint16)0x4001U)
+#define DOIP_PT_ENTITY_STATUS_RESPONSE          ((uint16)0x4002U)
+#define DOIP_PT_POWER_MODE_INFO_REQUEST         ((uint16)0x4003U)
+#define DOIP_PT_POWER_MODE_INFO_RESPONSE        ((uint16)0x4004U)
 #define DOIP_PT_DIAGNOSTIC_MESSAGE              ((uint16)0x8001U)
 #define DOIP_PT_DIAGNOSTIC_ACK                  ((uint16)0x8002U)
 #define DOIP_PT_DIAGNOSTIC_NACK                 ((uint16)0x8003U)
+
+/** @brief 路由激活响应码。 */
+#define DOIP_RA_UNKNOWN_SOURCE                  ((uint8)0x00U)
+#define DOIP_RA_UNSUPPORTED_TLS                 ((uint8)0x02U)
+#define DOIP_RA_TLS_REQUIRED                    ((uint8)0x03U)
+#define DOIP_RA_AUTH_REQUIRED                   ((uint8)0x04U)
+#define DOIP_RA_UNSUPPORTED_ACTIVATION_TYPE     ((uint8)0x06U)
+#define DOIP_RA_SUCCESS                         ((uint8)0x10U)
+
+/** @brief 电源模式。 */
+#define DOIP_POWER_MODE_NOT_READY               ((uint8)0x00U)
+#define DOIP_POWER_MODE_READY                   ((uint8)0x01U)
 
 /** @brief 诊断否定应答码。 */
 #define DOIP_DIAG_NACK_INVALID_SOURCE           ((uint8)0x00U)
@@ -67,6 +86,19 @@ extern "C" {
 typedef uint8 DoIP_ConnectionStateType;
 #define DOIP_CONNECTION_STATE_CLOSED        ((DoIP_ConnectionStateType)0U)
 #define DOIP_CONNECTION_STATE_ACTIVE        ((DoIP_ConnectionStateType)1U)
+
+/** @brief DoIP 统计。 */
+typedef struct DoIP_StatisticsType_tag {
+    uint32 RxFrames;
+    uint32 TxFrames;
+    uint32 VehicleIdentifications;
+    uint32 RoutingActivations;
+    uint32 DiagnosticMessages;
+    uint32 Acks;
+    uint32 Nacks;
+    uint32 AliveChecks;
+    uint32 Timeouts;
+} DoIP_StatisticsType;
 
 /**
  * @brief  初始化 DoIP（同时初始化 SoAd/TcpIp）。
@@ -109,6 +141,27 @@ Std_ReturnType DoIP_GetVehicleAnnouncement(uint8 *vin, uint16 *logicalAddress);
  */
 Std_ReturnType DoIP_GetConnectionState(uint8 connection,
                                        DoIP_ConnectionStateType *state);
+
+/**
+ * @brief  通过 UDP 广播发送车辆公告（0x0004）。
+ */
+Std_ReturnType DoIP_SendVehicleAnnouncement(void);
+
+/**
+ * @brief  设置连接无活动超时的主函数周期数。
+ */
+Std_ReturnType DoIP_SetInactivityTimeout(uint32 cycles);
+
+/**
+ * @brief  可选 TLS 门控（BSW_CFG_DOIP_TLS_ENABLE 未开启时启用返回 E_NOT_OK）。
+ */
+Std_ReturnType DoIP_EnableTls(boolean enable);
+Std_ReturnType DoIP_GetTlsEnabled(boolean *enabled);
+
+/**
+ * @brief  读取统计信息。
+ */
+Std_ReturnType DoIP_GetStatistics(DoIP_StatisticsType *stats);
 
 /**
  * @brief  读取版本信息。

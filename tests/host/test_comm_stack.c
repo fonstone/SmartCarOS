@@ -1333,6 +1333,30 @@ static void test_dds_qos_rtps(void)
 }
 
 /**
+ * @brief  TcpIp 旧版 OpenSocket/Send/Receive 回环兼容接口。
+ */
+static void test_tcpip_legacy_loopback(void)
+{
+    uint16 sock = 0U;
+    uint8 txData[4] = { 9U, 8U, 7U, 6U };
+    uint8 rxData[8];
+    uint16 received = 0U;
+
+    TEST_BEGIN("TcpIp legacy OpenSocket loopback");
+
+    Det_Init();
+    TcpIp_Init();
+    TEST_ASSERT_EQ(E_OK, TcpIp_OpenSocket(&sock, TCPIP_PROTOCOL_UDP, 12345U));
+    TEST_ASSERT_EQ(E_OK, TcpIp_Send(sock, txData, 4U));
+    TcpIp_MainFunction();
+    TEST_ASSERT_EQ(E_OK, TcpIp_Receive(sock, rxData, sizeof(rxData),
+                                       &received));
+    TEST_ASSERT_EQ(4U, received);
+    TEST_ASSERT_MEM(txData, rxData, 4U);
+    TEST_ASSERT_EQ(E_OK, TcpIp_CloseSocket(sock));
+}
+
+/**
  * @brief  UdpNm PDU 接收、PNC 过滤与 ComM PNC 联动。
  */
 static void test_udpnm_pnc_comm(void)
@@ -1475,6 +1499,7 @@ void run_comm_stack_tests(void)
     test_someip_sd_and_nm();
     test_doip_discovery_diag_tls();
     test_dds_qos_rtps();
+    test_tcpip_legacy_loopback();
     test_udpnm_pnc_comm();
     test_cantp_flow_canif_cancel();
     test_linif_schedule();

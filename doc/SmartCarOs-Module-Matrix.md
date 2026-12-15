@@ -69,23 +69,28 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| PduR | `BSW/com/PduR` | 已实现 |
-| Com | `BSW/com/Com` | 已实现 |
-| ComM | `BSW/com/ComM` | 已实现 |
-| IpduM | `BSW/com/IpduM` | 已实现 |
-| ComXf | `BSW/com/ComXf` | 已实现 |
-| Can | `BSW/can/Can` | 已实现 |
-| CanIf | `BSW/can/CanIf` | 已实现 |
+| PduR | `BSW/com/PduR` | 已实现（一源多目标、网关、上下行路由、TP 池、统计） |
+| Com | `BSW/com/Com` | 已实现（大/小端位打包、更新位、组控制、元数据、Rx 回调） |
+| ComM | `BSW/com/ComM` | 已实现（多请求方仲裁、PNC 通道映射、PNC/NM 联动） |
+| IpduM | `BSW/com/IpduM` | 已实现（容器 + 子 PDU 复用/拆包） |
+| ComXf | `BSW/com/ComXf` | 已实现（CRC 序列化、线性和枚举转换） |
+| Can | `BSW/can/Can` | 已实现（含发送取消） |
+| CanIf | `BSW/can/CanIf` | 已实现（含取消发送） |
 | CanSM | `BSW/can/CanSM` | 已实现 |
-| CanTp | `BSW/can/CanTp` | 已实现 |
+| CanTp | `BSW/can/CanTp` | 已实现（SF/FF/CF/FC、BS/STmin、SN 与超时校验） |
 | CanTrcv | `BSW/can/CanTrcv` | 已实现 |
 | CanNm | `BSW/can/CanNm` | 已实现 |
 | CanTSyn | `BSW/can/CanTSyn` | 已实现 |
 | J1939Tp | `BSW/can/J1939Tp` | 已实现 |
 | HsTp | `BSW/can/HsTp` | 已实现 |
-| Lin / LinIf / LinSM / LinTp / LinTrcv / LinNm | `BSW/lin/*` | 已实现 |
-| Eth / EthIf / EthSM / EthTSyn / EthFw | `BSW/eth/*` | 已实现 |
-| TcpIp / SoAd / SomeIp / LdCom / Dds / DoIP | `BSW/eth/*` | 已实现 |
+| Lin / LinIf / LinSM / LinTp / LinTrcv / LinNm | `BSW/lin/*` | 已实现（LinIf 含调度表） |
+| Eth / EthIf / EthSM / EthTSyn / EthFw | `BSW/eth/*` | 已实现（EthIf VLAN/优先级队列、链路状态、gPTP 角色） |
+| TcpIp | `BSW/eth/TcpIp` | 已实现（ARP/IPv4/ICMP/UDP/TCP 静态协议栈 + 兼容回环） |
+| SoAd | `BSW/eth/SoAd` | 已实现（PDU↔套接字映射、过滤、TCP 连接管理/自动重连） |
+| SomeIp / SomeIpNm | `BSW/eth/SomeIp`、`BSW/nm/SomeIpNm` | 已实现（RPC、事件、SD、序列化、服务级 NM） |
+| DoIP | `BSW/eth/DoIP` | 已实现（UDP 发现/公告、路由激活、诊断透传、状态/电源模式/活动检测、TLS 门控） |
+| Dds | `BSW/eth/Dds` | 已实现（主题/QoS/Writer/Reader 历史与 RTPS 序列化） |
+| LdCom | `BSW/eth/LdCom` | 已实现 |
 
 ## M. 网络管理
 
@@ -145,7 +150,7 @@
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
-| 主机测试 | `tests/host/test_lib.c`、`test_bsw.c` | 编译+链接通过；本机 Device Guard 禁止执行 |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（412 文件 0 违规） |
+| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c` | WSL Linux gcc 运行 42 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（415 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

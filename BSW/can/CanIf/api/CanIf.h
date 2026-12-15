@@ -33,6 +33,8 @@ typedef struct Can_HwType_tag {
 void CanIf_Init(void);
 /** @brief 反初始化。 */
 void CanIf_DeInit(void);
+/** @brief 查询是否已初始化。 */
+boolean CanIf_IsInitialized(void);
 
 /** @brief 发送 PDU。 */
 Std_ReturnType CanIf_Transmit(PduIdType CanTxPduId, const PduInfoType *PduInfoPtr);

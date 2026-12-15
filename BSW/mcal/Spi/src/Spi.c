@@ -1,13 +1,13 @@
 /**
  * @file    Spi.c
- * @brief   Spi 实现：8 通道 × 32 字节 IB + 序列映射。
+ * @brief   Spi 实现：8 通道 × 8 字节 IB + 序列映射。
  */
 
 #include "Spi.h"
 
 #define SPI_NUM_CHANNELS    ((Spi_ChannelType)8U)
 #define SPI_NUM_SEQUENCES   ((Spi_SequenceType)4U)
-#define SPI_IB_SIZE         ((uint16)32U)
+#define SPI_IB_SIZE         ((uint16)8U)
 
 typedef struct Spi_ChannelStateType_tag {
     Spi_DataBufferType tx[SPI_IB_SIZE];

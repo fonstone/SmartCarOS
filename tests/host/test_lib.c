@@ -132,7 +132,7 @@ static void test_bmc(void)
     TEST_ASSERT_EQ(31, Bmc_FetchAnd_32(&value, 0xFEU));
     TEST_ASSERT_EQ(30, value);
     TEST_ASSERT_EQ(30, Bmc_FetchXor_32(&value, 0x0FU));
-    TEST_ASSERT_EQ(33, value);
+    TEST_ASSERT_EQ(17, value);
 
     TEST_ASSERT_EQ(BMC_FALSE, Bmc_FlagTestAndSet(&flag, 0x1U));
     TEST_ASSERT_EQ(BMC_TRUE, Bmc_FlagTestAndSet(&flag, 0x1U));

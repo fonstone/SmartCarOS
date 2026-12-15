@@ -149,6 +149,9 @@
 #ifndef BSW_CFG_DOIP_TLS_ENABLE
 #define BSW_CFG_DOIP_TLS_ENABLE         STD_OFF
 #endif
+#ifndef BSW_CFG_TCPIP_IPV6_ENABLE
+#define BSW_CFG_TCPIP_IPV6_ENABLE       STD_OFF
+#endif
 
 /*==============================================================================
  * 通用 API ID（Det 上报用）

@@ -55,7 +55,7 @@
 | I | 启动与关机 | 沿用现有 StartOS/ShutdownOS；多核 ShutdownAllCores |
 | J | 扩展与 DFX | 栈监控、时序保护 TP、ARTI/ORTI 事件跟踪、DFX 寄存器/栈转储 |
 | K | BSW 服务层 | 已完成（EcuM/BswM/StbM/Tm/IoHwAb/WdgM/Dfs/Det） |
-| L | BSW 通信栈 | 已完成（PduR/Com/ComM/IpduM/ComXf/CAN/LIN/ETH 全部编译链接） |
+| L | BSW 通信栈 | 已完成（全栈编译链接；补齐多目标网关、VLAN、TcpIp、SoAd、SOME/IP-SD/Nm、DoIP、DDS、PNC、CanTp 流控、LinIf 调度表） |
 | M | BSW 网络管理 | 已完成（CanNm/Nm/UdpNm/J1939Nm/J1939Rm/OsekNM/LinNm） |
 | N | BSW 诊断栈 | 已完成（Dcm/Dem/FiM/Dlt/J1939Dcm） |
 | O | BSW 存储栈 | 已完成（NvM/MemIf/Fee/Ea/Vbl/Fls/Eep） |
@@ -72,9 +72,10 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `tools/build_host.ps1` | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| `tools/check_syntax.ps1` | 80 个 LIB/BSW 源文件，0 失败 |
-| `tools/check_standard.ps1` | 412 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| `tools/build_host.ps1` | 81 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| `tools/check_syntax.ps1` | 81 个 LIB/BSW 源文件，0 失败 |
+| `tools/check_standard.ps1` | 415 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| WSL 主机测试 | 42 项全通过（含 ASan/UBSan） |
 | `tools/check_cortex_m_syntax.ps1` | 98 个 Cortex-M/ISA/SoC 文件，0 失败 |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |

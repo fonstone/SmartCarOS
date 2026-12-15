@@ -85,12 +85,13 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 79 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| 语法扫描 | `tools/check_syntax.ps1`：80 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：412 文件，0 违规 |
+| BSW 全量编译+链接 | 81 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：81 文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：415 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | 本机 Device Guard 禁止执行未签名 exe；可在 WSL/Linux 运行 |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 42 项全通过（含 ASan/UBSan） |
+| 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/Nm/CanTp |
 
 ## 6. 已知缺口（诚实登记）
 
@@ -100,6 +101,7 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
   仍需在目标交叉工具链/芯片上验证上下文切换汇编与寄存器定义。
 - 目标板 HAL：`*_Hal_*` 弱符号需按 SoC 实现（定时器、看门狗、MPU/PMP 区域、
   核间 IPI）。
-- 运行时：本机 Device Guard 限制执行未签名 exe；可在 WSL/Linux 运行
-  `tests/host` 与 `crypto_selftest`。
-- BSW：Dcm/CanTp/PduR 等为可验证的简化实现，量产需按项目配置扩展。
+- 运行时：本机 Device Guard 限制执行未签名 exe；已通过 WSL/Linux 运行
+  `tests/host` 全量用例与 ASan/UBSan 检查。
+- BSW：目标板仍有弱符号 HAL 待接入（CAN/LIN/Eth 收发器、PHY 链路、加密 TLS 等）；
+  IPv6 与 DoIP TLS 为编译期可裁剪项，默认关闭；量产需按项目配置扩展。

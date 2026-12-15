@@ -1124,11 +1124,7 @@ void TcpIp_Init(void)
 {
     uint8 i;
 
-    if (EthIf_IsInitialized() == FALSE) {
-        EthIf_Init();
-    } else {
-        EthIf_Init();
-    }
+    EthIf_Init();
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_IPV4, TcpIp_RxIndication);
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_ARP, TcpIp_RxIndication);
 

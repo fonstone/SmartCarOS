@@ -51,6 +51,11 @@ void CanIf_DeInit(void)
     CanIf_Initialized = FALSE;
 }
 
+boolean CanIf_IsInitialized(void)
+{
+    return CanIf_Initialized;
+}
+
 Std_ReturnType CanIf_Transmit(PduIdType CanTxPduId, const PduInfoType *PduInfoPtr)
 {
     Can_PduType pdu;
