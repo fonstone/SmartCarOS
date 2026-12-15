@@ -772,6 +772,7 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
             (sock->Type == TCPIP_SOCK_TCP) &&
             (sock->State != TCPIP_SOCKET_STATE_CLOSED) &&
             (sock->State != TCPIP_SOCKET_STATE_LISTEN) &&
+            (sock->State != TCPIP_SOCKET_STATE_TIME_WAIT) &&
             (sock->LocalPort == dstPort) &&
             (sock->RemotePort == srcPort) &&
             (sock->RemoteAddr == srcIp)) {

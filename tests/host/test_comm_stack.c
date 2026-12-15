@@ -21,6 +21,7 @@
 #include "EthSM.h"
 #include "EthTSyn.h"
 #include "TcpIp.h"
+#include "SoAd.h"
 
 /* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
 static uint8 Test_EthTxFrame[1600];
@@ -707,6 +708,91 @@ static void test_tcpip_tcp_loopback(void)
                 (state == TCPIP_SOCKET_STATE_TIME_WAIT));
 }
 
+static uint8 Test_SoAdRxPayload[256];
+static uint16 Test_SoAdRxLength;
+static uint32 Test_SoAdRxCount;
+
+static void Test_SoAdRxHandler(PduIdType rxPduId, const PduInfoType *info)
+{
+    uint16 i;
+
+    (void)rxPduId;
+    Test_SoAdRxLength = (uint16)info->SduLength;
+    for (i = 0U; (i < info->SduLength) && (i < 256U); ++i) {
+        Test_SoAdRxPayload[i] = info->SduDataPtr[i];
+    }
+    ++Test_SoAdRxCount;
+}
+
+/**
+ * @brief  SoAd PDU-套接字映射、源地址过滤与 TCP 自动重连。
+ */
+static void test_soad_routing_filter_reconnect(void)
+{
+    PduInfoType info;
+    uint8 data[4] = { 0xDEU, 0xADU, 0xBEU, 0xEFU };
+    TcpIp_SockAddrType remote;
+    TcpIp_SockAddrType allowed;
+    SoAd_ConnectionStateType conn = SOAD_CONN_CLOSED;
+    SoAd_StatisticsType stats;
+    uint16 sockId = TCPIP_INVALID_SOCKET;
+    uint8 i;
+
+    TEST_BEGIN("SoAd mapping/filter/reconnect");
+
+    Det_Init();
+    Test_SoAdRxCount = 0U;
+    Test_SoAdRxLength = 0U;
+    SoAd_Init();
+    TEST_ASSERT_EQ(E_OK, SoAd_GetSocketId(1U, &sockId));
+    TEST_ASSERT(sockId != TCPIP_INVALID_SOCKET);
+    TEST_ASSERT_EQ(E_OK, SoAd_RegisterRxHandler(1U, Test_SoAdRxHandler));
+
+    info.SduDataPtr = data;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 4U;
+
+    /* UDP 回环：本端 socket 1 (30500) 发往自身，源过滤不匹配时丢弃。 */
+    remote.addr = TCPIP_LOCAL_IP;
+    remote.port = 30500U;
+    TEST_ASSERT_EQ(E_OK, SoAd_SetRemoteAddr(1U, &remote));
+    allowed.addr = TCPIP_LOCAL_IP;
+    allowed.port = 30501U;
+    TEST_ASSERT_EQ(E_OK, SoAd_SetRemoteFilter(1U, TRUE, &allowed));
+    TEST_ASSERT_EQ(E_OK, SoAd_Transmit(1U, &info));
+    SoAd_MainFunction();
+    TEST_ASSERT_EQ(0U, Test_SoAdRxCount);
+    TEST_ASSERT_EQ(E_OK, SoAd_GetStatistics(&stats));
+    TEST_ASSERT(stats.FilterDropped >= 1UL);
+
+    /* 源地址匹配后正常上送处理器。 */
+    allowed.port = 30500U;
+    TEST_ASSERT_EQ(E_OK, SoAd_SetRemoteFilter(1U, TRUE, &allowed));
+    TEST_ASSERT_EQ(E_OK, SoAd_Transmit(1U, &info));
+    SoAd_MainFunction();
+    TEST_ASSERT_EQ(1U, Test_SoAdRxCount);
+    TEST_ASSERT_EQ(4U, Test_SoAdRxLength);
+    TEST_ASSERT_MEM(data, Test_SoAdRxPayload, 4U);
+
+    /* TCP 服务端 PDU 3 与自动重连客户端 PDU 10 建链。 */
+    SoAd_MainFunction();
+    TEST_ASSERT_EQ(E_OK, SoAd_GetConnectionState(3U, &conn));
+    TEST_ASSERT_EQ(SOAD_CONN_CONNECTED, conn);
+    TEST_ASSERT_EQ(E_OK, SoAd_GetConnectionState(10U, &conn));
+    TEST_ASSERT_EQ(SOAD_CONN_CONNECTED, conn);
+
+    /* 客户端断开后自动重连。 */
+    TEST_ASSERT_EQ(E_OK, SoAd_CloseConnection(10U));
+    for (i = 0U; i < 40U; ++i) {
+        TcpIp_MainFunction();
+        SoAd_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, SoAd_GetConnectionState(10U, &conn));
+    TEST_ASSERT_EQ(SOAD_CONN_CONNECTED, conn);
+    TEST_ASSERT_EQ(E_OK, SoAd_GetStatistics(&stats));
+    TEST_ASSERT(stats.Reconnects >= 1UL);
+}
+
 /**
  * @brief  通信栈补全测试入口。
  */
@@ -724,4 +810,5 @@ void run_comm_stack_tests(void)
     test_ethtsyn_role_sync();
     test_tcpip_udp_arp();
     test_tcpip_tcp_loopback();
+    test_soad_routing_filter_reconnect();
 }
