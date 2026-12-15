@@ -1,6 +1,6 @@
 /**
  * @file    ComM.c
- * @brief   ComM 实现：模式仲裁表 + 总线状态机驱动 + PNC。
+ * @brief   ComM 实现：多请求方仲裁 + PNC 通道映射 + 总线状态机驱动。
  */
 
 #include "ComM.h"
@@ -9,17 +9,25 @@
 #include "EthSM.h"
 #include "Det.h"
 
+#define COMM_NM_REQUESTER       ((uint8)(COMM_MAX_REQUESTERS - 1U))
+
 #define LIB_START_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
+static ComM_ModeType ComM_RequesterMode[COMM_NUM_CHANNELS][COMM_MAX_REQUESTERS];
 static ComM_ModeType ComM_RequestedMode[COMM_NUM_CHANNELS];
 static ComM_ModeType ComM_CurrentMode[COMM_NUM_CHANNELS];
 static ComM_ModeType ComM_MaxMode[COMM_NUM_CHANNELS];
 static ComM_InhibitionStatusType ComM_Inhibition[COMM_NUM_CHANNELS];
+static uint8 ComM_PncChannelMask[COMM_NUM_PNCS];
 static uint32 ComM_PncRequestedMask;
+static uint32 ComM_PncNmMask;
 static boolean ComM_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
+#include "Lib_MemMap.h"
+
+#define LIB_START_SEC_CODE
 #include "Lib_MemMap.h"
 
 /**
@@ -43,17 +51,64 @@ static void ComM_DriveBus(uint8 channel, ComM_ModeType mode)
     }
 }
 
+/**
+ * @brief  判断通道是否被 PNC 唤醒。
+ */
+static boolean ComM_IsPncWakeChannel(uint8 channel)
+{
+    uint32 activeMask = ComM_PncRequestedMask | ComM_PncNmMask;
+    uint8 pnc;
+    uint8 bit = (uint8)(1U << channel);
+
+    for (pnc = 0U; pnc < COMM_NUM_PNCS; ++pnc) {
+        if (((activeMask & (1UL << pnc)) != 0UL) &&
+            ((ComM_PncChannelMask[pnc] & bit) != 0U)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/**
+ * @brief  重新仲裁通道有效请求模式。
+ */
+static void ComM_UpdateChannelRequest(uint8 channel)
+{
+    ComM_ModeType maxMode = COMM_NO_COMMUNICATION;
+    uint8 requester;
+
+    for (requester = 0U; requester < COMM_MAX_REQUESTERS; ++requester) {
+        if (ComM_RequesterMode[channel][requester] > maxMode) {
+            maxMode = ComM_RequesterMode[channel][requester];
+        }
+    }
+    if (ComM_IsPncWakeChannel(channel) == TRUE) {
+        maxMode = COMM_FULL_COMMUNICATION;
+    }
+    ComM_RequestedMode[channel] = maxMode;
+}
+
 void ComM_Init(void)
 {
     uint8 ch;
+    uint8 r;
+    uint8 pnc;
 
     for (ch = 0U; ch < COMM_NUM_CHANNELS; ++ch) {
+        for (r = 0U; r < COMM_MAX_REQUESTERS; ++r) {
+            ComM_RequesterMode[ch][r] = COMM_NO_COMMUNICATION;
+        }
         ComM_RequestedMode[ch] = COMM_NO_COMMUNICATION;
         ComM_CurrentMode[ch] = COMM_NO_COMMUNICATION;
         ComM_MaxMode[ch] = COMM_FULL_COMMUNICATION;
         ComM_Inhibition[ch] = COMM_INHIBITION_NONE;
     }
+    for (pnc = 0U; pnc < COMM_NUM_PNCS; ++pnc) {
+        ComM_PncChannelMask[pnc] =
+            (uint8)(1U << (uint8)(pnc % COMM_NUM_CHANNELS));
+    }
     ComM_PncRequestedMask = 0UL;
+    ComM_PncNmMask = 0UL;
     ComM_Initialized = TRUE;
 }
 
@@ -98,9 +153,25 @@ Std_ReturnType ComM_RequestComMode(ComM_UserHandleType user, ComM_ModeType mode)
         return E_NOT_OK;
     }
 
-    if (mode > ComM_RequestedMode[user]) {
-        ComM_RequestedMode[user] = mode;
+    ComM_RequesterMode[user][user] = mode;
+    ComM_UpdateChannelRequest(user);
+    return E_OK;
+}
+
+Std_ReturnType ComM_RequestComModeEx(uint8 channel, ComM_RequesterIdType requester,
+                                     ComM_ModeType mode)
+{
+    if ((ComM_Initialized == FALSE) || (channel >= COMM_NUM_CHANNELS) ||
+        (requester >= COMM_MAX_REQUESTERS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
     }
+    if (mode > COMM_FULL_COMMUNICATION) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_MODE);
+        return E_NOT_OK;
+    }
+    ComM_RequesterMode[channel][requester] = mode;
+    ComM_UpdateChannelRequest(channel);
     return E_OK;
 }
 
@@ -126,6 +197,11 @@ Std_ReturnType ComM_GetCurrentMode(ComM_UserHandleType user,
     return E_OK;
 }
 
+Std_ReturnType ComM_GetChannelMode(uint8 channel, ComM_ModeType *mode)
+{
+    return ComM_GetCurrentMode((ComM_UserHandleType)channel, mode);
+}
+
 Std_ReturnType ComM_GetMaxComMode(ComM_UserHandleType user,
                                   ComM_ModeType *mode)
 {
@@ -133,6 +209,16 @@ Std_ReturnType ComM_GetMaxComMode(ComM_UserHandleType user,
         return E_NOT_OK;
     }
     *mode = ComM_MaxMode[user];
+    return E_OK;
+}
+
+Std_ReturnType ComM_SetMaxComMode(uint8 channel, ComM_ModeType mode)
+{
+    if ((channel >= COMM_NUM_CHANNELS) || (mode > COMM_FULL_COMMUNICATION)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    ComM_MaxMode[channel] = mode;
     return E_OK;
 }
 
@@ -146,6 +232,17 @@ Std_ReturnType ComM_GetInhibitionStatus(ComM_UserHandleType user,
     return E_OK;
 }
 
+Std_ReturnType ComM_SetInhibitionStatus(uint8 channel,
+                                        ComM_InhibitionStatusType status)
+{
+    if (channel >= COMM_NUM_CHANNELS) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    ComM_Inhibition[channel] = status;
+    return E_OK;
+}
+
 Std_ReturnType ComM_RequestPNC(uint8 pncId)
 {
     if (pncId >= COMM_NUM_PNCS) {
@@ -153,29 +250,74 @@ Std_ReturnType ComM_RequestPNC(uint8 pncId)
         return E_NOT_OK;
     }
     ComM_PncRequestedMask |= (1UL << pncId);
+    {
+        uint8 ch;
+        for (ch = 0U; ch < COMM_NUM_CHANNELS; ++ch) {
+            ComM_UpdateChannelRequest(ch);
+        }
+    }
     return E_OK;
 }
 
 Std_ReturnType ComM_ReleasePNC(uint8 pncId)
 {
     if (pncId >= COMM_NUM_PNCS) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     ComM_PncRequestedMask &= ~(1UL << pncId);
+    {
+        uint8 ch;
+        for (ch = 0U; ch < COMM_NUM_CHANNELS; ++ch) {
+            ComM_UpdateChannelRequest(ch);
+        }
+    }
     return E_OK;
 }
 
 boolean ComM_GetPNCStatus(uint8 pncId)
 {
+    uint32 activeMask;
+
     if (pncId >= COMM_NUM_PNCS) {
         return FALSE;
     }
-    return ((ComM_PncRequestedMask & (1UL << pncId)) != 0UL) ? TRUE : FALSE;
+    activeMask = ComM_PncRequestedMask | ComM_PncNmMask;
+    return ((activeMask & (1UL << pncId)) != 0UL) ? TRUE : FALSE;
+}
+
+Std_ReturnType ComM_SetPncChannelMapping(uint8 pncId, uint8 channelMask)
+{
+    if (pncId >= COMM_NUM_PNCS) {
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    ComM_PncChannelMask[pncId] = channelMask;
+    return E_OK;
+}
+
+Std_ReturnType ComM_GetPncChannelMask(uint8 pncId, uint8 *channelMask)
+{
+    if ((pncId >= COMM_NUM_PNCS) || (channelMask == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    *channelMask = ComM_PncChannelMask[pncId];
+    return E_OK;
+}
+
+void ComM_SetPncNmMask(uint32 pncVector)
+{
+    uint8 ch;
+
+    ComM_PncNmMask = pncVector;
+    for (ch = 0U; ch < COMM_NUM_CHANNELS; ++ch) {
+        ComM_UpdateChannelRequest(ch);
+    }
 }
 
 void ComM_BusSM_ModeIndication(uint8 channel, ComM_ModeType mode)
 {
-    if (channel < COMM_NUM_CHANNELS) {
+    if ((channel < COMM_NUM_CHANNELS) && (mode <= COMM_FULL_COMMUNICATION)) {
         ComM_CurrentMode[channel] = mode;
     }
 }
@@ -183,28 +325,34 @@ void ComM_BusSM_ModeIndication(uint8 channel, ComM_ModeType mode)
 void ComM_Nm_NetworkMode(uint8 channel)
 {
     if (channel < COMM_NUM_CHANNELS) {
-        ComM_RequestedMode[channel] = COMM_FULL_COMMUNICATION;
+        ComM_RequesterMode[channel][COMM_NM_REQUESTER] =
+            COMM_FULL_COMMUNICATION;
+        ComM_UpdateChannelRequest(channel);
     }
 }
 
 void ComM_Nm_BusSleepMode(uint8 channel)
 {
     if (channel < COMM_NUM_CHANNELS) {
-        ComM_RequestedMode[channel] = COMM_NO_COMMUNICATION;
+        ComM_RequesterMode[channel][COMM_NM_REQUESTER] = COMM_NO_COMMUNICATION;
+        ComM_UpdateChannelRequest(channel);
     }
 }
 
 void ComM_Nm_PrepareBusSleepMode(uint8 channel)
 {
     if (channel < COMM_NUM_CHANNELS) {
-        ComM_RequestedMode[channel] = COMM_SILENT_COMMUNICATION;
+        ComM_RequesterMode[channel][COMM_NM_REQUESTER] =
+            COMM_SILENT_COMMUNICATION;
+        ComM_UpdateChannelRequest(channel);
     }
 }
 
 void ComM_GetVersionInfo(Std_VersionInfoType *versioninfo)
 {
     if (versioninfo == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_GET_VERSION_INFO, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_COMM, BSW_API_GET_VERSION_INFO,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     versioninfo->vendorID = SMARTCAROS_VENDOR_ID;
@@ -213,3 +361,6 @@ void ComM_GetVersionInfo(Std_VersionInfoType *versioninfo)
     versioninfo->sw_minor_version = SMARTCAROS_SW_MINOR_VERSION;
     versioninfo->sw_patch_version = SMARTCAROS_SW_PATCH_VERSION;
 }
+
+#define LIB_STOP_SEC_CODE
+#include "Lib_MemMap.h"

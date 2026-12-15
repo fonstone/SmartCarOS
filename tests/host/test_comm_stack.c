@@ -14,6 +14,9 @@
 #include "CanIf.h"
 #include "EthIf.h"
 #include "Bsw_Config.h"
+#include "ComM.h"
+#include "IpduM.h"
+#include "ComXf.h"
 
 /**
  * @brief  PduR 多目标分发、路由开关与跨总线网关统计。
@@ -185,6 +188,127 @@ static void test_com_update_group_metadata(void)
 }
 
 /**
+ * @brief  ComM 多请求方仲裁与 PNC 联动。
+ */
+static void test_comm_arbitration_pnc(void)
+{
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+
+    TEST_BEGIN("ComM requester arbitration and PNC");
+
+    Det_Init();
+    ComM_Init();
+
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComMode(3U, COMM_FULL_COMMUNICATION));
+    ComM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetCurrentMode(3U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+
+    /* 第二个请求方请求 SILENT：仍为 FULL；释放 FULL 后降级为 SILENT。 */
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComModeEx(3U, 5U,
+                                               COMM_SILENT_COMMUNICATION));
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComMode(3U, COMM_NO_COMMUNICATION));
+    ComM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(3U, &mode));
+    TEST_ASSERT_EQ(COMM_SILENT_COMMUNICATION, mode);
+    TEST_ASSERT_EQ(E_OK, ComM_RequestComModeEx(3U, 5U,
+                                               COMM_NO_COMMUNICATION));
+    ComM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetCurrentMode(3U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+
+    /* PNC 0 请求应唤醒映射通道 0。 */
+    TEST_ASSERT_EQ(E_OK, ComM_RequestPNC(0U));
+    ComM_MainFunction();
+    TEST_ASSERT(ComM_GetPNCStatus(0U) == TRUE);
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+    TEST_ASSERT_EQ(E_OK, ComM_ReleasePNC(0U));
+    ComM_MainFunction();
+    TEST_ASSERT(ComM_GetPNCStatus(0U) == FALSE);
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+}
+
+/**
+ * @brief  IpduM 子 PDU 复用与接收拆包。
+ */
+static void test_ipdum_subpdu(void)
+{
+    uint8 sub0[4] = { 1U, 2U, 3U, 4U };
+    uint8 sub1[2] = { 5U, 6U };
+    uint8 out[16];
+    uint8 length = 0U;
+    uint8 outSub[4];
+    uint8 rxFrame[8] = { 2U, 9U, 8U, 7U, 6U, 5U, 4U, 3U };
+    PduInfoType info;
+
+    TEST_BEGIN("IpduM sub-PDU mux/demux");
+
+    TEST_ASSERT_EQ(E_OK, IpduM_Init());
+    TEST_ASSERT_EQ(E_OK, IpduM_RegisterSubPdu(0U, 0U, 0x11U, 0U, 4U));
+    TEST_ASSERT_EQ(E_OK, IpduM_RegisterSubPdu(0U, 1U, 0x11U, 4U, 2U));
+    TEST_ASSERT_EQ(E_OK, IpduM_SetMuxSelector(0U, 0x11U));
+    TEST_ASSERT_EQ(E_OK, IpduM_WriteSubPdu(0U, 0U, sub0, 4U));
+    TEST_ASSERT_EQ(E_OK, IpduM_WriteSubPdu(0U, 1U, sub1, 2U));
+    TEST_ASSERT_EQ(E_OK, IpduM_ReadContainer(0U, out, &length));
+    TEST_ASSERT_EQ(6U, length);
+    TEST_ASSERT_MEM(sub0, out, 4U);
+    TEST_ASSERT_MEM(sub1, &out[4], 2U);
+    TEST_ASSERT_EQ(E_OK, IpduM_ReadSubPdu(0U, 1U, outSub, 4U, &length));
+    TEST_ASSERT_EQ(2U, length);
+    TEST_ASSERT_MEM(sub1, outSub, 2U);
+
+    info.SduDataPtr = rxFrame;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 8U;
+    IpduM_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(0x02U, IpduM_GetMuxSelector(0U));
+    TEST_ASSERT_EQ(E_OK, IpduM_ReadContainer(0U, out, &length));
+    TEST_ASSERT_EQ(7U, length);
+    TEST_ASSERT_MEM(&rxFrame[1], out, 7U);
+}
+
+/**
+ * @brief  ComXf CRC 一致性与线性/枚举转换。
+ */
+static void test_comxf_transform(void)
+{
+    uint8 payload[4] = { 1U, 2U, 3U, 4U };
+    uint8 pdu[32];
+    uint8 out[8];
+    uint16 pduLength = 0U;
+    uint16 outLength = 0U;
+    ComXf_LinearConfigType linear = { 2, -10, 0U };
+    ComXf_EnumMapEntryType enumMap[2] = { { 0U, 10U }, { 1U, 20U } };
+    sint32 phys = 0;
+    sint32 raw = 0;
+    uint16 mapped = 0U;
+
+    TEST_BEGIN("ComXf CRC/linear/enum");
+
+    TEST_ASSERT_EQ(E_OK, ComXf_Init());
+    TEST_ASSERT_EQ(E_OK, ComXf_Serialize(0x1234U, payload, 4U, pdu,
+                                         &pduLength));
+    TEST_ASSERT_EQ(E_OK, ComXf_Deserialize(pdu, pduLength, out, sizeof(out),
+                                           &outLength));
+    TEST_ASSERT_EQ(4U, outLength);
+    TEST_ASSERT_MEM(payload, out, 4U);
+
+    pdu[5] ^= 0xFFU;
+    TEST_ASSERT_EQ(E_NOT_OK, ComXf_Deserialize(pdu, pduLength, out,
+                                               sizeof(out), &outLength));
+
+    TEST_ASSERT_EQ(E_OK, ComXf_RawToPhysical(100, &linear, &phys));
+    TEST_ASSERT_EQ(190, phys);
+    TEST_ASSERT_EQ(E_OK, ComXf_PhysicalToRaw(190, &linear, &raw));
+    TEST_ASSERT_EQ(100, raw);
+    TEST_ASSERT_EQ(E_OK, ComXf_MapEnum(1U, enumMap, 2U, &mapped));
+    TEST_ASSERT_EQ(20U, mapped);
+    TEST_ASSERT_EQ(E_NOT_OK, ComXf_MapEnum(2U, enumMap, 2U, &mapped));
+}
+
+/**
  * @brief  通信栈补全测试入口。
  */
 void run_comm_stack_tests(void)
@@ -193,4 +317,7 @@ void run_comm_stack_tests(void)
     test_pdur_rx_and_tp();
     test_com_pack_unpack();
     test_com_update_group_metadata();
+    test_comm_arbitration_pnc();
+    test_ipdum_subpdu();
+    test_comxf_transform();
 }
