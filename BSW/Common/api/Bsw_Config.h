@@ -146,6 +146,9 @@
 #ifndef BSW_CFG_MAIN_FUNCTION_PERIOD_MS
 #define BSW_CFG_MAIN_FUNCTION_PERIOD_MS 10U
 #endif
+#ifndef BSW_CFG_DOIP_TLS_ENABLE
+#define BSW_CFG_DOIP_TLS_ENABLE         STD_OFF
+#endif
 
 /*==============================================================================
  * 通用 API ID（Det 上报用）

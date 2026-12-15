@@ -4,6 +4,8 @@
  */
 
 #include "UdpNm.h"
+#include "PduR.h"
+#include "ComM.h"
 #include "Det.h"
 
 #define UDPNM_REPEAT_CYCLES     ((uint16)50U)
@@ -52,6 +54,7 @@ UDPNM_WEAK Std_ReturnType UdpNm_Hal_Transmit(uint8 channel, const uint8 *data,
 static void UdpNm_SendPdu(uint8 channel)
 {
     UdpNm_ChannelType *nm = &UdpNm_Channels[channel];
+    PduInfoType info;
 
     nm->pdu[0] = (uint8)(0x50U + channel);
     nm->pdu[1] = (uint8)(nm->networkRequested ? 0x01U : 0x00U);
@@ -60,7 +63,12 @@ static void UdpNm_SendPdu(uint8 channel)
     nm->pdu[4] = (uint8)(nm->pncVector >> 8U);
     nm->pdu[5] = (uint8)(nm->pncVector);
 
-    (void)UdpNm_Hal_Transmit(channel, nm->pdu, UDPNM_PDU_LENGTH);
+    info.SduDataPtr = nm->pdu;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = UDPNM_PDU_LENGTH;
+    if (PduR_Transmit((PduIdType)(16U + channel), &info) != E_OK) {
+        (void)UdpNm_Hal_Transmit(channel, nm->pdu, UDPNM_PDU_LENGTH);
+    }
 }
 
 void UdpNm_Init(void)
@@ -86,6 +94,7 @@ void UdpNm_Init(void)
 void UdpNm_MainFunction(void)
 {
     uint8 ch;
+    uint32 aggregatePnc = 0UL;
 
     if (UdpNm_Initialized == FALSE) {
         return;
@@ -138,7 +147,9 @@ void UdpNm_MainFunction(void)
             nm->state = UDPNM_STATE_BUS_SLEEP;
             break;
         }
+        aggregatePnc |= nm->pncVector;
     }
+    ComM_SetPncNmMask(aggregatePnc);
 }
 
 Std_ReturnType UdpNm_NetworkRequest(uint8 channel)

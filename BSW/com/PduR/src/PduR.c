@@ -88,7 +88,9 @@ static const PduR_RouteConfigType PduR_RouteConfigs[] = {
     { 12U, 1U, PDUR_DEST_DCM,   PDUR_DIR_RX_UPPER, FALSE },
     { 13U, 4U, PDUR_DEST_CANIF, PDUR_DIR_TX,       FALSE },
     { 13U, 5U, PDUR_DEST_CANIF, PDUR_DIR_TX,       FALSE },
-    { 15U, 1U, PDUR_DEST_ETHIF, PDUR_DIR_RX_BUS,   TRUE  }
+    { 15U, 1U, PDUR_DEST_ETHIF, PDUR_DIR_RX_BUS,   TRUE  },
+    { 16U, 9U, PDUR_DEST_SOAD,  PDUR_DIR_TX,       FALSE },
+    { 17U, 9U, PDUR_DEST_SOAD,  PDUR_DIR_TX,       FALSE }
 };
 
 #define PDUR_NUM_ROUTE_CONFIGS \

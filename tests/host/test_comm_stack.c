@@ -24,6 +24,13 @@
 #include "SoAd.h"
 #include "SomeIp.h"
 #include "SomeIpNm.h"
+#include "DoIP.h"
+#include "Dds.h"
+#include "Dcm.h"
+#include "UdpNm.h"
+#include "CanTp.h"
+#include "LinIf.h"
+#include "Lin.h"
 
 /* 强符号覆盖 Eth 弱 HAL，用于捕获发送帧与模拟链路状态。 */
 static uint8 Test_EthTxFrame[1600];
@@ -49,6 +56,36 @@ boolean Eth_Hal_GetLinkState(uint8 controller)
 {
     (void)controller;
     return Test_EthLinkUp;
+}
+
+static uint32 Test_CanTxCount;
+static uint8 Test_CanLastLength;
+static uint8 Test_CanLastData[8];
+static uint32 Test_LinTxCount;
+static uint8 Test_LinLastId;
+
+Can_ReturnType Can_Hal_Transmit(uint8 controller, const Can_PduType *pdu)
+{
+    uint8 i;
+
+    (void)controller;
+    ++Test_CanTxCount;
+    Test_CanLastLength = pdu->length;
+    for (i = 0U; (i < pdu->length) && (i < 8U); ++i) {
+        Test_CanLastData[i] = pdu->data[i];
+    }
+    return CAN_OK;
+}
+
+Std_ReturnType Lin_Hal_Send(uint8 channel, uint8 id, const uint8 *data,
+                            uint8 length)
+{
+    (void)channel;
+    (void)data;
+    (void)length;
+    ++Test_LinTxCount;
+    Test_LinLastId = id;
+    return E_OK;
 }
 
 static void Test_EthIfRxHandler(PduIdType rxPduId, const PduInfoType *info)
@@ -1089,6 +1126,334 @@ static void test_someip_sd_and_nm(void)
 }
 
 /**
+ * @brief  构造 DoIP 帧。
+ */
+static uint16 Test_BuildDoIPFrame(uint8 *frame, uint16 payloadType,
+                                  const uint8 *payload, uint16 payloadLen)
+{
+    uint16 i;
+
+    frame[0] = DOIP_PROTOCOL_VERSION;
+    frame[1] = DOIP_INVERSE_PROTOCOL_VERSION;
+    Test_WriteBe16(&frame[2], payloadType);
+    Test_WriteBe32(&frame[4], (uint32)payloadLen);
+    for (i = 0U; i < payloadLen; ++i) {
+        frame[8U + i] = payload[i];
+    }
+    return (uint16)(DOIP_HEADER_LENGTH + payloadLen);
+}
+
+/**
+ * @brief  DoIP 车辆公告/UDP、路由激活、诊断透传、NACK、状态与超时、TLS 门控。
+ */
+static void test_doip_discovery_diag_tls(void)
+{
+    uint8 frame[64];
+    uint8 payload[16];
+    uint16 frameLen;
+    PduInfoType info;
+    DoIP_ConnectionStateType conn = DOIP_CONNECTION_STATE_CLOSED;
+    DoIP_StatisticsType stats;
+    uint32 txBefore;
+    boolean tls = TRUE;
+
+    TEST_BEGIN("DoIP discovery/diag/status/timeout/TLS");
+
+    Det_Init();
+    Dcm_Init();
+    Test_EthTxLength = 0U;
+    DoIP_Init();
+
+    /* 车辆公告通过 UDP 广播发送。 */
+    TEST_ASSERT_EQ(E_OK, DoIP_SendVehicleAnnouncement());
+    Eth_MainFunction();
+    TEST_ASSERT(Test_EthTxLength >= 80U);
+    TEST_ASSERT_EQ(0x08, Test_EthTxFrame[12]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[13]);
+    TEST_ASSERT_EQ(17, Test_EthTxFrame[23]);
+    TEST_ASSERT_EQ(0xFF, Test_EthTxFrame[30]);
+    TEST_ASSERT_EQ(0xFF, Test_EthTxFrame[33]);
+    TEST_ASSERT_EQ(0x34, Test_EthTxFrame[36]); /* DoIP UDP 13400 */
+    TEST_ASSERT_EQ(0x58, Test_EthTxFrame[37]);
+    TEST_ASSERT_EQ(DOIP_PROTOCOL_VERSION, Test_EthTxFrame[42]);
+    TEST_ASSERT_EQ(DOIP_INVERSE_PROTOCOL_VERSION, Test_EthTxFrame[43]);
+    TEST_ASSERT_EQ(0x00, Test_EthTxFrame[44]);
+    TEST_ASSERT_EQ(0x04, Test_EthTxFrame[45]); /* Vehicle Announcement */
+
+    /* 路由激活请求 0x0005 -> 响应并建立连接。 */
+    Test_WriteBe16(&payload[0], DOIP_LOGICAL_ADDRESS_TESTER);
+    payload[2] = 0x00U;
+    payload[3] = 0U;
+    payload[4] = 0U;
+    payload[5] = 0U;
+    payload[6] = 0U;
+    frameLen = Test_BuildDoIPFrame(frame, DOIP_PT_ROUTING_ACTIVATION_REQUEST,
+                                   payload, 7U);
+    info.SduDataPtr = frame;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = frameLen;
+    DoIP_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, DoIP_GetConnectionState(0U, &conn));
+    TEST_ASSERT_EQ(DOIP_CONNECTION_STATE_ACTIVE, conn);
+
+    /* 诊断报文透传 + ACK。 */
+    Test_WriteBe16(&payload[0], DOIP_LOGICAL_ADDRESS_TESTER);
+    Test_WriteBe16(&payload[2], DOIP_LOGICAL_ADDRESS_ENTITY);
+    payload[4] = 0x3EU;
+    payload[5] = 0x00U;
+    frameLen = Test_BuildDoIPFrame(frame, DOIP_PT_DIAGNOSTIC_MESSAGE,
+                                   payload, 6U);
+    info.SduLength = frameLen;
+    DoIP_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&stats));
+    TEST_ASSERT(stats.DiagnosticMessages >= 1UL);
+    TEST_ASSERT(stats.Acks >= 1UL);
+
+    /* 非法目标地址 -> NACK。 */
+    Test_WriteBe16(&payload[0], DOIP_LOGICAL_ADDRESS_TESTER);
+    Test_WriteBe16(&payload[2], 0x1234U);
+    frameLen = Test_BuildDoIPFrame(frame, DOIP_PT_DIAGNOSTIC_MESSAGE,
+                                   payload, 6U);
+    info.SduLength = frameLen;
+    DoIP_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&stats));
+    TEST_ASSERT(stats.Nacks >= 1UL);
+
+    /* Alive check / Entity status / Power mode 请求均有响应。 */
+    txBefore = stats.TxFrames;
+    info.SduDataPtr = frame;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = Test_BuildDoIPFrame(frame, DOIP_PT_ALIVE_CHECK_REQUEST,
+                                         payload, 0U);
+    DoIP_RxIndication(0U, &info);
+    info.SduLength = Test_BuildDoIPFrame(frame, DOIP_PT_ENTITY_STATUS_REQUEST,
+                                         payload, 0U);
+    DoIP_RxIndication(0U, &info);
+    info.SduLength = Test_BuildDoIPFrame(frame,
+                                         DOIP_PT_POWER_MODE_INFO_REQUEST,
+                                         payload, 0U);
+    DoIP_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&stats));
+    TEST_ASSERT(stats.TxFrames >= (txBefore + 3UL));
+
+    /* 连接无活动超时关闭。 */
+    TEST_ASSERT_EQ(E_OK, DoIP_SetInactivityTimeout(2UL));
+    DoIP_MainFunction();
+    DoIP_MainFunction();
+    DoIP_MainFunction();
+    TEST_ASSERT_EQ(E_OK, DoIP_GetConnectionState(0U, &conn));
+    TEST_ASSERT_EQ(DOIP_CONNECTION_STATE_CLOSED, conn);
+
+    /* TLS 默认门控关闭。 */
+    TEST_ASSERT_EQ(E_NOT_OK, DoIP_EnableTls(TRUE));
+    TEST_ASSERT_EQ(E_OK, DoIP_GetTlsEnabled(&tls));
+    TEST_ASSERT(tls == FALSE);
+}
+
+static uint8 Test_DdsLastTopic;
+static uint8 Test_DdsCallbackData[16];
+static uint16 Test_DdsCallbackLength;
+static uint32 Test_DdsCallbackCount;
+
+static void Test_DdsCallback(const uint8 *data, uint16 len)
+{
+    uint8 i;
+
+    Test_DdsLastTopic = 1U;
+    Test_DdsCallbackLength = len;
+    for (i = 0U; (i < len) && (i < 16U); ++i) {
+        Test_DdsCallbackData[i] = data[i];
+    }
+    ++Test_DdsCallbackCount;
+}
+
+/**
+ * @brief  DDS QoS/DataWriter/DataReader/历史样本与 RTPS 序列化。
+ */
+static void test_dds_qos_rtps(void)
+{
+    Dds_QosType qos;
+    Dds_EntityIdType writer = 0U;
+    Dds_EntityIdType reader = 0U;
+    uint8 sample1[4] = { 1U, 2U, 3U, 4U };
+    uint8 sample2[4] = { 5U, 6U, 7U, 8U };
+    uint8 out[8];
+    uint16 outLen = 0U;
+    uint32 seq = 0U;
+    uint8 rtps[64];
+    uint16 written = 0U;
+    uint8 prefix[12] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U };
+    Dds_StatisticsType stats;
+
+    TEST_BEGIN("DDS QoS/history/RTPS");
+
+    Det_Init();
+    Dds_Init();
+    qos.reliability = DDS_RELIABILITY_RELIABLE;
+    qos.historyDepth = 2U;
+    qos.deadlineMs = 100U;
+    qos.livelinessLeaseMs = 500U;
+    qos.durable = FALSE;
+
+    TEST_ASSERT_EQ(E_OK, Dds_RegisterTopic(0U, "VehicleSpeed", &qos));
+    TEST_ASSERT_EQ(E_OK, Dds_CreateDataWriter(0U, &qos, &writer));
+    TEST_ASSERT_EQ(E_OK, Dds_CreateDataReader(0U, &qos, &reader));
+    TEST_ASSERT_EQ(E_OK, Dds_Write(writer, sample1, 4U));
+    TEST_ASSERT_EQ(E_OK, Dds_Write(writer, sample2, 4U));
+    TEST_ASSERT_EQ(E_OK, Dds_MainFunction());
+    TEST_ASSERT_EQ(E_OK, Dds_Take(reader, out, sizeof(out), &outLen, &seq));
+    TEST_ASSERT_EQ(4U, outLen);
+    TEST_ASSERT_EQ(1UL, seq);
+    TEST_ASSERT_MEM(sample1, out, 4U);
+    TEST_ASSERT_EQ(E_OK, Dds_Take(reader, out, sizeof(out), &outLen, &seq));
+    TEST_ASSERT_MEM(sample2, out, 4U);
+    TEST_ASSERT_EQ(E_NOT_OK, Dds_Take(reader, out, sizeof(out), &outLen, &seq));
+
+    /* 兼容旧回调订阅接口。 */
+    Test_DdsCallbackCount = 0U;
+    TEST_ASSERT_EQ(E_OK, Dds_Subscribe(1U, Test_DdsCallback));
+    TEST_ASSERT_EQ(E_OK, Dds_Publish(1U, sample1, 4U));
+    TEST_ASSERT_EQ(E_OK, Dds_MainFunction());
+    TEST_ASSERT_EQ(1U, Test_DdsCallbackCount);
+    TEST_ASSERT_EQ(4U, Test_DdsCallbackLength);
+
+    /* RTPS 头与 DATA 子报文序列化。 */
+    TEST_ASSERT_EQ(E_OK, Dds_SerializeRtpsHeader(rtps, sizeof(rtps), prefix));
+    TEST_ASSERT_MEM("RTPS", rtps, 4U);
+    TEST_ASSERT_EQ(2U, rtps[4]);
+    TEST_ASSERT_EQ(3U, rtps[5]);
+    TEST_ASSERT_MEM(prefix, &rtps[8], 12U);
+    TEST_ASSERT_EQ(E_OK, Dds_SerializeRtpsData(rtps, sizeof(rtps), &written,
+                                               0x03U, 0x04U, 7UL, sample1, 4U));
+    TEST_ASSERT(written > 28U);
+    TEST_ASSERT_MEM("RTPS", rtps, 4U);
+    TEST_ASSERT_EQ(0x15U, rtps[20]); /* DATA submessage id */
+    TEST_ASSERT_EQ(E_OK, Dds_GetStatistics(&stats));
+    TEST_ASSERT(stats.PublishedSamples >= 3UL);
+}
+
+/**
+ * @brief  UdpNm PDU 接收、PNC 过滤与 ComM PNC 联动。
+ */
+static void test_udpnm_pnc_comm(void)
+{
+    PduInfoType info;
+    uint8 nmPdu[8] = { 0x50U, 0x01U, 0x00U, 0x00U, 0x00U, 0x01U, 0U, 0U };
+    uint8 nmZero[8] = { 0x50U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0U, 0U };
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+
+    TEST_BEGIN("UdpNm PNC -> ComM partial wake");
+
+    Det_Init();
+    ComM_Init();
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, ComM_SetPncChannelMapping(0U, 0x01U));
+    TEST_ASSERT_EQ(E_OK, UdpNm_SetPncFilterMask(0U, 0x000000FFUL));
+    info.SduDataPtr = nmPdu;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 8U;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
+    UdpNm_MainFunction();
+    ComM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+
+    info.SduDataPtr = nmZero;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(0UL, UdpNm_GetPncVector(0U));
+    UdpNm_MainFunction();
+    ComM_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+}
+
+/**
+ * @brief  CanTp 多帧流控与 CanIf 取消发送。
+ */
+static void test_cantp_flow_canif_cancel(void)
+{
+    uint8 payload[15] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U,
+                          11U, 12U, 13U, 14U, 15U };
+    uint8 fc[3] = { 0x30U, 0x00U, 0x00U };
+    PduInfoType info;
+    PduInfoType fcInfo;
+
+    TEST_BEGIN("CanTp flow control and CanIf cancel");
+
+    Det_Init();
+    Can_Init();
+    CanIf_Init();
+    PduR_Init();
+    CanTp_Init();
+    TEST_ASSERT_EQ(CAN_OK, Can_SetControllerMode(0U, CAN_MODE_NORMAL));
+    Test_CanTxCount = 0U;
+
+    info.SduDataPtr = payload;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 15U;
+    TEST_ASSERT_EQ(E_OK, CanTp_Transmit(0U, &info));
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(1U, Test_CanTxCount);
+    TEST_ASSERT_EQ(8U, Test_CanLastLength);
+    TEST_ASSERT_EQ(0x10U, Test_CanLastData[0]);
+    TEST_ASSERT_EQ(0x0FU, Test_CanLastData[1]);
+
+    /* 等待 FC：未收到 CTS 前不得发送 CF。 */
+    CanTp_MainFunction();
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(1U, Test_CanTxCount);
+
+    fcInfo.SduDataPtr = fc;
+    fcInfo.SduMetaDataPtr = NULL_PTR;
+    fcInfo.SduLength = 3U;
+    CanTp_RxIndication(0U, &fcInfo);
+    CanTp_MainFunction();
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(2U, Test_CanTxCount);
+    TEST_ASSERT_EQ(0x21U, Test_CanLastData[0]);
+    TEST_ASSERT_EQ(7U, Test_CanLastData[1]);
+    CanTp_MainFunction();
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(3U, Test_CanTxCount);
+    TEST_ASSERT_EQ(0x22U, Test_CanLastData[0]);
+    TEST_ASSERT_EQ(15U, Test_CanLastData[2]);
+
+    /* CanIf 取消发送：取消后不进入 Can 驱动发送。 */
+    Test_CanTxCount = 0U;
+    info.SduLength = 8U;
+    TEST_ASSERT_EQ(E_OK, CanIf_Transmit(3U, &info));
+    TEST_ASSERT_EQ(E_OK, CanIf_CancelTx(3U));
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQ(0U, Test_CanTxCount);
+}
+
+/**
+ * @brief  LinIf 调度表发送。
+ */
+static void test_linif_schedule(void)
+{
+    uint8 ids[2] = { 0x10U, 0x11U };
+
+    TEST_BEGIN("LinIf schedule table");
+
+    Det_Init();
+    Lin_Init();
+    LinIf_Init();
+    Test_LinTxCount = 0U;
+    TEST_ASSERT_EQ(E_OK, LinIf_SetScheduleTable(0U, ids, 2U, 10U));
+    TEST_ASSERT_EQ(E_OK, LinIf_SetScheduleTableActive(0U, TRUE));
+    LinIf_MainFunction();
+    Lin_MainFunction();
+    TEST_ASSERT(Test_LinTxCount >= 1U);
+    TEST_ASSERT_EQ(0x10U, Test_LinLastId);
+    LinIf_MainFunction();
+    Lin_MainFunction();
+    TEST_ASSERT_EQ(0x11U, Test_LinLastId);
+    TEST_ASSERT_EQ(E_OK, LinIf_SetScheduleTableActive(0U, FALSE));
+}
+
+/**
  * @brief  通信栈补全测试入口。
  */
 void run_comm_stack_tests(void)
@@ -1108,4 +1473,9 @@ void run_comm_stack_tests(void)
     test_soad_routing_filter_reconnect();
     test_someip_rpc_version();
     test_someip_sd_and_nm();
+    test_doip_discovery_diag_tls();
+    test_dds_qos_rtps();
+    test_udpnm_pnc_comm();
+    test_cantp_flow_canif_cancel();
+    test_linif_schedule();
 }

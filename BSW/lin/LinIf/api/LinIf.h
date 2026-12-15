@@ -27,6 +27,8 @@ extern "C" {
 #define LINIF_FRAME_ID_BASE     ((uint8)0x10U)
 /** @brief LIN 帧最大数据长度。 */
 #define LINIF_MAX_DATA_LENGTH   ((uint8)8U)
+/** @brief 调度表最大条目数。 */
+#define LINIF_SCHEDULE_ENTRIES  ((uint8)8U)
 
 /** @brief 控制器模式：休眠。 */
 #define LINIF_CONTROLLER_MODE_SLEEP     ((uint8)0U)
@@ -78,6 +80,26 @@ Std_ReturnType LinIf_SetControllerMode(uint8 Channel, uint8 Mode);
  * @return 当前模式；通道越界返回 LINIF_CONTROLLER_MODE_SLEEP。
  */
 uint8 LinIf_GetControllerMode(uint8 Channel);
+
+/**
+ * @brief  配置 LIN 调度表。
+ * @param  Channel   通道号。
+ * @param  frameIds  帧 ID 数组。
+ * @param  count     条目数（1..LINIF_SCHEDULE_ENTRIES）。
+ * @param  periodMs  相邻帧间隔（ms）。
+ */
+Std_ReturnType LinIf_SetScheduleTable(uint8 Channel, const uint8 *frameIds,
+                                      uint8 count, uint16 periodMs);
+
+/**
+ * @brief  启动/停止调度表。
+ */
+Std_ReturnType LinIf_SetScheduleTableActive(uint8 Channel, boolean active);
+
+/**
+ * @brief  周期主函数：推进主节点调度表发送。
+ */
+void LinIf_MainFunction(void);
 
 /**
  * @brief  读取版本信息。

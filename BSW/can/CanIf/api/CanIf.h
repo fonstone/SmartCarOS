@@ -40,6 +40,8 @@ Std_ReturnType CanIf_Transmit(PduIdType CanTxPduId, const PduInfoType *PduInfoPt
 void CanIf_RxIndication(Can_HwHandleType Hoh, const PduInfoType *PduInfoPtr);
 /** @brief 发送确认。 */
 void CanIf_TxConfirmation(PduIdType CanTxPduId);
+/** @brief 取消指定 PDU 的待发送请求。 */
+Std_ReturnType CanIf_CancelTx(PduIdType CanTxPduId);
 
 /** @brief 控制器模式。 */
 Std_ReturnType CanIf_SetControllerMode(uint8 ControllerId,

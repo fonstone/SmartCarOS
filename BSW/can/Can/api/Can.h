@@ -54,6 +54,8 @@ void Can_Init(void);
 void Can_DeInit(void);
 /** @brief 写发送对象。 */
 Can_ReturnType Can_Write(Can_HwHandleType Hth, const Can_PduType *PduInfo);
+/** @brief 取消指定发送对象的待发队列。 */
+Can_ReturnType Can_CancelTx(Can_HwHandleType Hth);
 /** @brief 设置控制器模式。 */
 Can_ReturnType Can_SetControllerMode(Can_ControllerType controller,
                                      Can_ControllerModeType mode);

@@ -127,6 +127,54 @@ Can_ReturnType Can_Write(Can_HwHandleType Hth, const Can_PduType *PduInfo)
     return CAN_OK;
 }
 
+Can_ReturnType Can_CancelTx(Can_HwHandleType Hth)
+{
+    Can_ControllerType c;
+    Can_TxQueueType tmp[CAN_TX_QUEUE_SIZE];
+    boolean removed = FALSE;
+
+    if ((Hth >= CAN_NUM_HOH) || (Can_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CAN, BSW_API_CANCEL_TRANSMIT,
+                       BSW_E_PARAM_ID);
+        return CAN_NOT_OK;
+    }
+    for (c = 0U; c < CAN_NUM_CONTROLLERS; ++c) {
+        uint8 count = 0U;
+        uint8 tail = Can_TxTail[c];
+        uint8 head = Can_TxHead[c];
+
+        while (tail != head) {
+            Can_TxQueueType *entry = &Can_TxQueue[c][tail];
+            if ((entry->used == TRUE) && (entry->hoh == Hth) &&
+                (removed == FALSE)) {
+                removed = TRUE;
+                entry->used = FALSE;
+            } else if ((entry->used == TRUE) &&
+                       (count < CAN_TX_QUEUE_SIZE)) {
+                tmp[count] = *entry;
+                ++count;
+            } else {
+                /* 跳过空槽。 */
+            }
+            tail = (uint8)((tail + 1U) % CAN_TX_QUEUE_SIZE);
+        }
+        if (removed == TRUE) {
+            uint8 i;
+
+            for (i = 0U; i < CAN_TX_QUEUE_SIZE; ++i) {
+                Can_TxQueue[c][i].used = FALSE;
+            }
+            for (i = 0U; i < count; ++i) {
+                Can_TxQueue[c][i] = tmp[i];
+            }
+            Can_TxTail[c] = 0U;
+            Can_TxHead[c] = (uint8)(count % CAN_TX_QUEUE_SIZE);
+            return CAN_OK;
+        }
+    }
+    return CAN_NOT_OK;
+}
+
 Can_ReturnType Can_SetControllerMode(Can_ControllerType controller,
                                      Can_ControllerModeType mode)
 {

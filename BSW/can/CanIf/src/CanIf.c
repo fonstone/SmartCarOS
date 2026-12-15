@@ -26,6 +26,7 @@ static const Can_IdType CanIf_RxCanId[4] = { 0x200U, 0x201U, 0x202U, 0x203U };
 #include "Lib_MemMap.h"
 
 static CanIf_PduModeType CanIf_PduMode[CANIF_NUM_CONTROLLER];
+static boolean CanIf_TxPending[8];
 static boolean CanIf_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -34,9 +35,13 @@ static boolean CanIf_Initialized;
 void CanIf_Init(void)
 {
     uint8 c;
+    uint8 i;
 
     for (c = 0U; c < CANIF_NUM_CONTROLLER; ++c) {
         CanIf_PduMode[c] = CANIF_ONLINE;
+    }
+    for (i = 0U; i < 8U; ++i) {
+        CanIf_TxPending[i] = FALSE;
     }
     CanIf_Initialized = TRUE;
 }
@@ -75,6 +80,22 @@ Std_ReturnType CanIf_Transmit(PduIdType CanTxPduId, const PduInfoType *PduInfoPt
     if (Can_Write(CanIf_TxHoh[CanTxPduId], &pdu) != CAN_OK) {
         return E_NOT_OK;
     }
+    CanIf_TxPending[CanTxPduId] = TRUE;
+    return E_OK;
+}
+
+Std_ReturnType CanIf_CancelTx(PduIdType CanTxPduId)
+{
+    if ((CanIf_Initialized == FALSE) || (CanTxPduId >= 8U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANIF, BSW_API_CANCEL_TRANSMIT,
+                       BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if (CanIf_TxPending[CanTxPduId] == FALSE) {
+        return E_NOT_OK;
+    }
+    (void)Can_CancelTx(CanIf_TxHoh[CanTxPduId]);
+    CanIf_TxPending[CanTxPduId] = FALSE;
     return E_OK;
 }
 
@@ -96,7 +117,8 @@ void CanIf_RxIndication(Can_HwHandleType Hoh, const PduInfoType *PduInfoPtr)
 
 void CanIf_TxConfirmation(PduIdType CanTxPduId)
 {
-    if (CanTxPduId < 8U) {
+    if ((CanTxPduId < 8U) && (CanIf_Initialized == TRUE)) {
+        CanIf_TxPending[CanTxPduId] = FALSE;
         PduR_CanIfTxConfirmation(CanTxPduId, NTFRSLT_OK);
     }
 }
