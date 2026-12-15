@@ -2,7 +2,7 @@
  * @file    Com.h
  * @brief   SmartCarOs 信号层通信（COM）。
  *
- * 负责信号打包/解包、I-PDU 组帧、周期/事件发送与更新位维护。
+ * 负责信号打包/解包、I-PDU 组帧、周期/事件发送、更新位维护与接收回调。
  */
 
 #ifndef COM_H
@@ -42,13 +42,17 @@ typedef uint8 Com_StatusType;
 #define COM_UNINIT  ((Com_StatusType)0U)
 #define COM_INIT    ((Com_StatusType)1U)
 
+/** @brief 接收回调原型。 */
+typedef void (*Com_RxCallbackType)(Com_SignalIdType signalId);
+
 /** @brief 信号配置。 */
 typedef struct Com_SignalConfigType_tag {
-    Com_IPduIdType ipduId;
-    uint8          startBit;
-    uint8          bitSize;
+    Com_IPduIdType     ipduId;
+    uint16             startBit;
+    uint8              bitSize;
     Com_SignalTypeType type;
-    boolean        updateBit;
+    boolean            updateBit;
+    boolean            isBigEndian;
 } Com_SignalConfigType;
 
 /** @brief I-PDU 配置。 */
@@ -92,6 +96,21 @@ void Com_MainFunctionRx(void);
 void Com_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
 /** @brief 发送确认（由 PduR 调用）。 */
 void Com_TxConfirmation(PduIdType TxPduId, Std_ReturnType result);
+
+/** @brief 按位打包（支持大端/小端与任意非对齐位宽）。 */
+void Com_PackSignal(uint8 *pduBuf, uint16 bitPos, uint8 bitLen, uint32 value,
+                    boolean isBigEndian);
+/** @brief 按位解包。 */
+uint32 Com_UnpackSignal(const uint8 *pduBuf, uint16 bitPos, uint8 bitLen,
+                        boolean isBigEndian);
+
+/** @brief 读取/复位信号更新位状态。 */
+boolean Com_GetSignalUpdateFlag(Com_SignalIdType signalId);
+void Com_ResetSignalUpdateFlag(Com_SignalIdType signalId);
+
+/** @brief 注册/注销信号接收回调。 */
+Std_ReturnType Com_RegisterRxCallback(Com_SignalIdType signalId,
+                                      Com_RxCallbackType callback);
 
 /** @brief 读取模块状态。 */
 Com_StatusType Com_GetStatus(void);

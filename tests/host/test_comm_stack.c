@@ -5,6 +5,8 @@
 
 #include "test_framework.h"
 
+#include <string.h>
+
 #include "Det.h"
 #include "PduR.h"
 #include "Com.h"
@@ -94,6 +96,94 @@ static void test_pdur_rx_and_tp(void)
     PduR_CanTpRxIndication(12U, NTFRSLT_OK);
 }
 
+static Com_SignalIdType Com_LastRxCallbackSignal;
+static uint8 Com_RxCallbackCount;
+
+static void Com_TestRxCallback(Com_SignalIdType signalId)
+{
+    Com_LastRxCallbackSignal = signalId;
+    ++Com_RxCallbackCount;
+}
+
+/**
+ * @brief  Com 大端/小端/非对齐位打包解包。
+ */
+static void test_com_pack_unpack(void)
+{
+    uint8 buffer[8];
+
+    TEST_BEGIN("Com endian bit pack/unpack");
+
+    (void)memset(buffer, 0, sizeof(buffer));
+    Com_PackSignal(buffer, 0U, 16U, 0x1234UL, TRUE);
+    TEST_ASSERT_EQ(0x12, buffer[0]);
+    TEST_ASSERT_EQ(0x34, buffer[1]);
+    TEST_ASSERT_EQ(0x1234UL, Com_UnpackSignal(buffer, 0U, 16U, TRUE));
+
+    (void)memset(buffer, 0, sizeof(buffer));
+    Com_PackSignal(buffer, 0U, 16U, 0x1234UL, FALSE);
+    TEST_ASSERT_EQ(0x34, buffer[0]);
+    TEST_ASSERT_EQ(0x12, buffer[1]);
+    TEST_ASSERT_EQ(0x1234UL, Com_UnpackSignal(buffer, 0U, 16U, FALSE));
+
+    (void)memset(buffer, 0, sizeof(buffer));
+    Com_PackSignal(buffer, 4U, 8U, 0xABUL, FALSE);
+    TEST_ASSERT_EQ(0xB0, buffer[0]);
+    TEST_ASSERT_EQ(0x0A, buffer[1]);
+    TEST_ASSERT_EQ(0xABUL, Com_UnpackSignal(buffer, 4U, 8U, FALSE));
+
+    (void)memset(buffer, 0, sizeof(buffer));
+    Com_PackSignal(buffer, 4U, 8U, 0xABUL, TRUE);
+    TEST_ASSERT_EQ(0x0A, buffer[0]);
+    TEST_ASSERT_EQ(0xB0, buffer[1]);
+    TEST_ASSERT_EQ(0xABUL, Com_UnpackSignal(buffer, 4U, 8U, TRUE));
+}
+
+/**
+ * @brief  Com 更新位、组控制、元数据与 Rx 回调。
+ */
+static void test_com_update_group_metadata(void)
+{
+    uint8 value = 0x5AU;
+    uint8 meta[2] = { 0xA5U, 0x5AU };
+    PduInfoType info;
+    uint8 data[2] = { 0x34U, 0x12U };
+
+    TEST_BEGIN("Com update bit/group/meta/callback");
+
+    Det_Init();
+    PduR_Init();
+    CanIf_Init();
+    Can_Init();
+    TEST_ASSERT_EQ(CAN_OK, Can_SetControllerMode(0U, CAN_MODE_NORMAL));
+    Com_Init();
+
+    Com_LastRxCallbackSignal = 0xFFFFU;
+    Com_RxCallbackCount = 0U;
+    TEST_ASSERT_EQ(E_OK, Com_RegisterRxCallback(0U, Com_TestRxCallback));
+
+    TEST_ASSERT_EQ(E_OK, Com_SendSignal(4U, &value));
+    TEST_ASSERT(Com_GetSignalUpdateFlag(4U) == TRUE);
+    Com_ResetSignalUpdateFlag(4U);
+    TEST_ASSERT(Com_GetSignalUpdateFlag(4U) == FALSE);
+
+    /* 组 0 关闭：周期/事件 I-PDU 1 不允许触发发送。 */
+    TEST_ASSERT_EQ(E_OK, Com_IPduGroupControl(0U, FALSE));
+    TEST_ASSERT_EQ(E_NOT_OK, Com_TriggerIPDUSend(1U));
+    TEST_ASSERT_EQ(E_OK, Com_IPduGroupControl(0U, TRUE));
+    TEST_ASSERT_EQ(E_OK, Com_TriggerIPDUSend(1U));
+
+    TEST_ASSERT_EQ(E_OK, Com_TriggerIPDUSendWithMetaData(1U, meta, 2U));
+
+    info.SduDataPtr = data;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = 2U;
+    Com_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1U, Com_RxCallbackCount);
+    TEST_ASSERT_EQ(0U, Com_LastRxCallbackSignal);
+    TEST_ASSERT_EQ(E_OK, Com_InvalidateSignal(0U));
+}
+
 /**
  * @brief  通信栈补全测试入口。
  */
@@ -101,4 +191,6 @@ void run_comm_stack_tests(void)
 {
     test_pdur_multitarget_gateway();
     test_pdur_rx_and_tp();
+    test_com_pack_unpack();
+    test_com_update_group_metadata();
 }
