@@ -47,6 +47,7 @@ typedef struct J1939Nm_ChannelType_tag {
 
 static J1939Nm_ChannelType J1939Nm_Channels[J1939NM_NUM_CHANNELS];
 static J1939Nm_StatisticsType J1939Nm_Statistics;
+static boolean J1939Nm_ComActive[J1939NM_NUM_CHANNELS];
 static boolean J1939Nm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -69,6 +70,30 @@ J1939NM_WEAK Std_ReturnType J1939Nm_Hal_Transmit(uint8 channel,
     (void)data;
     (void)length;
     return E_OK;
+}
+
+static void J1939Nm_ComNetworkMode(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_NetworkMode(channel);
+        J1939Nm_ComActive[channel] = TRUE;
+    }
+}
+
+static void J1939Nm_ComPrepareBusSleep(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_PrepareBusSleepMode(channel);
+        J1939Nm_ComActive[channel] = TRUE;
+    }
+}
+
+static void J1939Nm_ComBusSleep(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_BusSleepMode(channel);
+        J1939Nm_ComActive[channel] = FALSE;
+    }
 }
 
 static uint64 J1939Nm_ReadName48(const uint8 *data)
@@ -162,6 +187,7 @@ static void J1939Nm_AgeNodes(uint8 channel)
                 --nm->nodes[i].timer;
             }
             if (nm->nodes[i].timer == 0U) {
+                nm->nodes[i].used = FALSE;
                 nm->nodes[i].online = FALSE;
                 ++J1939Nm_Statistics.NodeTimeouts;
             }
@@ -219,7 +245,7 @@ static void J1939Nm_EnterNormal(uint8 channel)
     nm->sleepTimer = 0U;
     nm->nmPduReceived = FALSE;
     ++J1939Nm_Statistics.Wakeups;
-    ComM_Nm_NetworkMode(channel);
+    J1939Nm_ComNetworkMode(channel);
 }
 
 void J1939Nm_Init(void)
@@ -228,6 +254,10 @@ void J1939Nm_Init(void)
     uint8 i;
 
     for (ch = 0U; ch < J1939NM_NUM_CHANNELS; ++ch) {
+        if (J1939Nm_ComActive[ch] == TRUE) {
+            ComM_Nm_BusSleepMode(ch);
+            J1939Nm_ComActive[ch] = FALSE;
+        }
         J1939Nm_Channels[ch].state = J1939NM_STATE_BUS_SLEEP;
         J1939Nm_Channels[ch].claimState = J1939NM_AC_NOT_CLAIMED;
         J1939Nm_Channels[ch].repeatTimer = 0U;
@@ -296,7 +326,6 @@ void J1939Nm_MainFunction(void)
                 nm->state = J1939NM_STATE_READY_SLEEP;
                 nm->sleepTimer = 0U;
                 nm->nmPduReceived = FALSE;
-                ComM_Nm_PrepareBusSleepMode(ch);
                 break;
             } else {
                 /* 保持 NORMAL。 */
@@ -326,6 +355,7 @@ void J1939Nm_MainFunction(void)
             break;
 
         case J1939NM_STATE_PREPARE_BUS_SLEEP:
+            J1939Nm_ComPrepareBusSleep(ch);
             nm->state = J1939NM_STATE_READY_BUS_SLEEP;
             nm->sleepTimer = 0U;
             break;
@@ -338,10 +368,18 @@ void J1939Nm_MainFunction(void)
                 nm->nmPduReceived = FALSE;
                 J1939Nm_EnterNormal(ch);
             } else if (++nm->sleepTimer >= J1939NM_WAIT_BUS_SLEEP_TIME) {
+                uint8 i;
+
                 nm->state = J1939NM_STATE_BUS_SLEEP;
                 nm->nmPduReceived = FALSE;
+                for (i = 0U; i < J1939NM_MAX_NODES; ++i) {
+                    nm->nodes[i].used = FALSE;
+                    nm->nodes[i].online = FALSE;
+                    nm->nodes[i].address = 0U;
+                    nm->nodes[i].timer = 0U;
+                }
                 ++J1939Nm_Statistics.Sleeps;
-                ComM_Nm_BusSleepMode(ch);
+                J1939Nm_ComBusSleep(ch);
             } else {
                 /* 保持 READY_BUS_SLEEP。 */
             }
@@ -382,9 +420,13 @@ Std_ReturnType J1939Nm_PassiveStartUp(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-    J1939Nm_Channels[channel].passiveWakeup = TRUE;
+    if (J1939Nm_Channels[channel].state != J1939NM_STATE_NORMAL) {
+        J1939Nm_Channels[channel].passiveWakeup = TRUE;
+    }
     return E_OK;
 }
 
@@ -392,6 +434,8 @@ uint8 J1939Nm_GetState(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return J1939NM_STATE_BUS_SLEEP;
     }
     return J1939Nm_Channels[channel].state;
@@ -401,6 +445,8 @@ Std_ReturnType J1939Nm_SetName(uint8 channel, uint64 name)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     J1939Nm_Channels[channel].name = name;
@@ -411,6 +457,8 @@ uint64 J1939Nm_GetName(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0UL;
     }
     return J1939Nm_Channels[channel].name;
@@ -421,6 +469,8 @@ Std_ReturnType J1939Nm_SetPreferredAddress(uint8 channel, uint8 address)
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS) ||
         (address > J1939NM_MAX_ADDRESS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     J1939Nm_Channels[channel].preferredAddress = address;
@@ -432,6 +482,8 @@ uint8 J1939Nm_GetAddress(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return J1939NM_NULL_ADDRESS;
     }
     return J1939Nm_Channels[channel].address;
@@ -441,6 +493,8 @@ Std_ReturnType J1939Nm_StartAddressClaim(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     J1939Nm_Channels[channel].claimState = J1939NM_AC_NOT_CLAIMED;
@@ -456,12 +510,11 @@ void J1939Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 
     if ((J1939Nm_Initialized == FALSE) || (PduInfoPtr == NULL_PTR) ||
         (PduInfoPtr->SduDataPtr == NULL_PTR) ||
-        (PduInfoPtr->SduLength < 2U)) {
+        (PduInfoPtr->SduLength < J1939NM_FRAME_LENGTH)) {
         return;
     }
     nm = &J1939Nm_Channels[channel];
-    for (i = 0U; (i < PduInfoPtr->SduLength) &&
-                 (i < J1939NM_FRAME_LENGTH); ++i) {
+    for (i = 0U; i < J1939NM_FRAME_LENGTH; ++i) {
         nm->pdu[i] = PduInfoPtr->SduDataPtr[i];
     }
     ++J1939Nm_Statistics.RxFrames;
@@ -523,6 +576,8 @@ void J1939Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
             nm->claimTimer = 0U;
             if (nm->address < J1939NM_MAX_ADDRESS) {
                 ++nm->address;
+            } else {
+                nm->address = J1939NM_NULL_ADDRESS;
             }
         }
         break;
@@ -530,11 +585,20 @@ void J1939Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
     case J1939NM_MSG_REQUEST_ADDRESS:
         if ((nm->pdu[1] == J1939NM_NULL_ADDRESS) ||
             (nm->pdu[1] == nm->address)) {
-            (void)J1939Nm_SendFrame(channel,
-                                    (PduIdType)(J1939NM_AC_PDU_BASE +
-                                                (PduIdType)channel),
-                                    J1939NM_MSG_ADDRESS_CLAIM,
-                                    nm->address);
+            if ((nm->claimState == J1939NM_AC_CANNOT_CLAIM) ||
+                (nm->address > J1939NM_MAX_ADDRESS)) {
+                (void)J1939Nm_SendFrame(channel,
+                                        (PduIdType)(J1939NM_AC_PDU_BASE +
+                                                    (PduIdType)channel),
+                                        J1939NM_MSG_CANNOT_CLAIM,
+                                        J1939NM_NULL_ADDRESS);
+            } else {
+                (void)J1939Nm_SendFrame(channel,
+                                        (PduIdType)(J1939NM_AC_PDU_BASE +
+                                                    (PduIdType)channel),
+                                        J1939NM_MSG_ADDRESS_CLAIM,
+                                        nm->address);
+            }
         }
         break;
 
@@ -546,7 +610,6 @@ void J1939Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
             nm->nmPduReceived = FALSE;
             nm->state = J1939NM_STATE_READY_SLEEP;
             nm->sleepTimer = 0U;
-            ComM_Nm_PrepareBusSleepMode(channel);
         }
         break;
 
@@ -569,6 +632,8 @@ uint8 J1939Nm_GetAddressClaimState(uint8 channel)
 {
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return J1939NM_AC_NOT_CLAIMED;
     }
     return J1939Nm_Channels[channel].claimState;
@@ -580,6 +645,8 @@ boolean J1939Nm_IsNodeOnline(uint8 channel, uint8 address)
 
     if ((J1939Nm_Initialized == FALSE) ||
         (channel >= J1939NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return FALSE;
     }
     for (i = 0U; i < J1939NM_MAX_NODES; ++i) {
@@ -595,6 +662,9 @@ boolean J1939Nm_IsNodeOnline(uint8 channel, uint8 address)
 Std_ReturnType J1939Nm_GetStatistics(J1939Nm_StatisticsType *stats)
 {
     if ((J1939Nm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939NM, BSW_API_GET_MODE,
+                       (J1939Nm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                      : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = J1939Nm_Statistics;

@@ -7,6 +7,7 @@
 #include "PduR.h"
 #include "ComM.h"
 #include "SomeIp.h"
+#include "Pnc.h"
 #include "Det.h"
 
 typedef struct UdpNm_ChannelType_tag {
@@ -22,6 +23,7 @@ typedef struct UdpNm_ChannelType_tag {
     uint8 repeatCounter;
     uint8 nodeId;
     uint32 pncVector;
+    uint32 pncTimer;
     uint32 pncFilter;
     uint32 pncSdMask;
     uint16 sdServiceId;
@@ -37,6 +39,7 @@ typedef struct UdpNm_ChannelType_tag {
 
 static UdpNm_ChannelType UdpNm_Channels[UDPNM_NUM_CHANNELS];
 static UdpNm_StatisticsType UdpNm_Statistics;
+static ComM_ModeType UdpNm_ComMode;
 static boolean UdpNm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -75,12 +78,57 @@ static uint32 UdpNm_MsToCycles(uint32 ms)
     return (cycles == 0UL) ? 1UL : cycles;
 }
 
+static ComM_ModeType UdpNm_ChannelRequestedMode(const UdpNm_ChannelType *nm)
+{
+    if ((nm->state == UDPNM_STATE_NORMAL) ||
+        (nm->state == UDPNM_STATE_READY_SLEEP)) {
+        return COMM_FULL_COMMUNICATION;
+    }
+    if ((nm->state == UDPNM_STATE_PREPARE_BUS_SLEEP) ||
+        (nm->state == UDPNM_STATE_READY_BUS_SLEEP)) {
+        return COMM_SILENT_COMMUNICATION;
+    }
+    return COMM_NO_COMMUNICATION;
+}
+
+static void UdpNm_SyncComMode(void)
+{
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+    uint8 ch;
+
+    for (ch = 0U; ch < UDPNM_NUM_CHANNELS; ++ch) {
+        ComM_ModeType chMode =
+            UdpNm_ChannelRequestedMode(&UdpNm_Channels[ch]);
+        if (chMode > mode) {
+            mode = chMode;
+        }
+    }
+    if (mode != UdpNm_ComMode) {
+        if (mode == COMM_FULL_COMMUNICATION) {
+            ComM_Nm_NetworkMode(UDPNM_COMM_CHANNEL);
+        } else if (mode == COMM_SILENT_COMMUNICATION) {
+            ComM_Nm_PrepareBusSleepMode(UDPNM_COMM_CHANNEL);
+        } else {
+            ComM_Nm_BusSleepMode(UDPNM_COMM_CHANNEL);
+        }
+        UdpNm_ComMode = mode;
+    }
+}
+
 static void UdpNm_BuildPdu(uint8 channel)
 {
     UdpNm_ChannelType *nm = &UdpNm_Channels[channel];
     uint8 control = 0U;
     uint8 i;
+    uint32 txPnc = nm->pncVector;
 
+    if (Pnc_IsInitialized() == TRUE) {
+        uint32 localPnc = 0UL;
+
+        if (Pnc_CalcTxPnValue(channel, &localPnc) == E_OK) {
+            txPnc |= localPnc;
+        }
+    }
     if (nm->repeatCounter > 0U) {
         control |= UDPNM_CTRL_REPEAT_MSG_REQ;
     }
@@ -100,12 +148,10 @@ static void UdpNm_BuildPdu(uint8 channel)
     for (i = 0U; i < UDPNM_USER_DATA_LENGTH; ++i) {
         nm->pdu[2U + i] = nm->userData[i];
     }
-    nm->pdu[UDPNM_PN_OFFSET] = (uint8)(nm->pncVector >> 24U);
-    nm->pdu[UDPNM_PN_OFFSET + 1U] =
-        (uint8)((nm->pncVector >> 16U) & 0xFFU);
-    nm->pdu[UDPNM_PN_OFFSET + 2U] =
-        (uint8)((nm->pncVector >> 8U) & 0xFFU);
-    nm->pdu[UDPNM_PN_OFFSET + 3U] = (uint8)(nm->pncVector & 0xFFU);
+    nm->pdu[UDPNM_PN_OFFSET] = (uint8)(txPnc >> 24U);
+    nm->pdu[UDPNM_PN_OFFSET + 1U] = (uint8)((txPnc >> 16U) & 0xFFU);
+    nm->pdu[UDPNM_PN_OFFSET + 2U] = (uint8)((txPnc >> 8U) & 0xFFU);
+    nm->pdu[UDPNM_PN_OFFSET + 3U] = (uint8)(txPnc & 0xFFU);
 }
 
 static void UdpNm_SendPdu(uint8 channel)
@@ -142,7 +188,6 @@ static void UdpNm_EnterNormal(uint8 channel, boolean fromWakeup)
     if (fromWakeup == TRUE) {
         nm->wakeUpBit = TRUE;
         ++UdpNm_Statistics.Wakeups;
-        ComM_Nm_NetworkMode(UDPNM_COMM_CHANNEL);
     }
 }
 
@@ -174,7 +219,15 @@ void UdpNm_Init(void)
     uint8 ch;
     uint8 i;
 
+    if (UdpNm_ComMode != COMM_NO_COMMUNICATION) {
+        ComM_Nm_BusSleepMode(UDPNM_COMM_CHANNEL);
+    }
     for (ch = 0U; ch < UDPNM_NUM_CHANNELS; ++ch) {
+        if ((UdpNm_Channels[ch].sdMappingEnabled == TRUE) &&
+            (UdpNm_Channels[ch].sdServiceActive == TRUE)) {
+            (void)SomeIpSd_StopOfferService(UdpNm_Channels[ch].sdServiceId,
+                                            UdpNm_Channels[ch].sdInstanceId);
+        }
         UdpNm_Channels[ch].state = UDPNM_STATE_BUS_SLEEP;
         UdpNm_Channels[ch].repeatTimer = 0UL;
         UdpNm_Channels[ch].cycleTimer = 0UL;
@@ -187,6 +240,7 @@ void UdpNm_Init(void)
         UdpNm_Channels[ch].repeatCounter = 0U;
         UdpNm_Channels[ch].nodeId = (uint8)(0x50U + ch);
         UdpNm_Channels[ch].pncVector = 0UL;
+        UdpNm_Channels[ch].pncTimer = 0UL;
         UdpNm_Channels[ch].pncFilter = 0xFFFFFFFFUL;
         UdpNm_Channels[ch].pncSdMask = 0UL;
         UdpNm_Channels[ch].sdServiceId = 0U;
@@ -206,6 +260,8 @@ void UdpNm_Init(void)
     UdpNm_Statistics.Wakeups = 0UL;
     UdpNm_Statistics.Sleeps = 0UL;
     UdpNm_Statistics.MessageTimeouts = 0UL;
+    UdpNm_ComMode = COMM_NO_COMMUNICATION;
+    ComM_SetPncNmMask(0UL);
     UdpNm_Initialized = TRUE;
 }
 
@@ -224,6 +280,15 @@ void UdpNm_MainFunction(void)
         const uint32 timeoutCycles = UdpNm_MsToCycles(2000UL);
         const uint32 readySleepCycles = UdpNm_MsToCycles(1500UL);
 
+        if (nm->pncVector != 0UL) {
+            ++nm->pncTimer;
+            if (nm->pncTimer >= timeoutCycles) {
+                nm->pncVector = 0UL;
+                nm->pncTimer = 0UL;
+            }
+        } else {
+            nm->pncTimer = 0UL;
+        }
         switch (nm->state) {
         case UDPNM_STATE_BUS_SLEEP:
             if ((nm->networkRequested == TRUE) ||
@@ -245,6 +310,7 @@ void UdpNm_MainFunction(void)
                 nm->sleepTimer = 0UL;
                 nm->nmPduReceived = FALSE;
                 nm->pncVector = 0UL;
+                nm->pncTimer = 0UL;
                 ++UdpNm_Statistics.MessageTimeouts;
                 break;
             } else {
@@ -276,9 +342,6 @@ void UdpNm_MainFunction(void)
                 nm->passiveWakeup = FALSE;
                 nm->nmPduReceived = FALSE;
                 UdpNm_EnterNormal(ch, fromPassive);
-                if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(UDPNM_COMM_CHANNEL);
-                }
             } else if (nm->sleepTimer >= readySleepCycles) {
                 nm->state = UDPNM_STATE_PREPARE_BUS_SLEEP;
                 nm->sleepTimer = 0UL;
@@ -288,7 +351,6 @@ void UdpNm_MainFunction(void)
             break;
 
         case UDPNM_STATE_PREPARE_BUS_SLEEP:
-            ComM_Nm_PrepareBusSleepMode(UDPNM_COMM_CHANNEL);
             nm->state = UDPNM_STATE_READY_BUS_SLEEP;
             nm->sleepTimer = 0UL;
             break;
@@ -302,9 +364,6 @@ void UdpNm_MainFunction(void)
                 nm->passiveWakeup = FALSE;
                 nm->nmPduReceived = FALSE;
                 UdpNm_EnterNormal(ch, fromPassive);
-                if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(UDPNM_COMM_CHANNEL);
-                }
             } else {
                 ++nm->sleepTimer;
                 if (nm->sleepTimer >= readySleepCycles) {
@@ -312,9 +371,9 @@ void UdpNm_MainFunction(void)
                     nm->passiveWakeup = FALSE;
                     nm->wakeUpBit = FALSE;
                     nm->pncVector = 0UL;
+                    nm->pncTimer = 0UL;
                     nm->nmPduReceived = FALSE;
                     ++UdpNm_Statistics.Sleeps;
-                    ComM_Nm_BusSleepMode(UDPNM_COMM_CHANNEL);
                 }
             }
             break;
@@ -326,6 +385,7 @@ void UdpNm_MainFunction(void)
         UdpNm_UpdateSdCooperation(ch);
         aggregatePnc |= nm->pncVector;
     }
+    UdpNm_SyncComMode();
     ComM_SetPncNmMask(aggregatePnc);
 }
 
@@ -352,15 +412,21 @@ Std_ReturnType UdpNm_NetworkRelease(uint8 channel)
 Std_ReturnType UdpNm_PassiveStartUp(uint8 channel)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-    UdpNm_Channels[channel].passiveWakeup = TRUE;
+    if (UdpNm_Channels[channel].state != UDPNM_STATE_NORMAL) {
+        UdpNm_Channels[channel].passiveWakeup = TRUE;
+    }
     return E_OK;
 }
 
 uint8 UdpNm_GetState(uint8 channel)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return UDPNM_STATE_BUS_SLEEP;
     }
     return UdpNm_Channels[channel].state;
@@ -369,6 +435,8 @@ uint8 UdpNm_GetState(uint8 channel)
 Std_ReturnType UdpNm_SetNodeId(uint8 channel, uint8 NodeId)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     UdpNm_Channels[channel].nodeId = NodeId;
@@ -378,6 +446,8 @@ Std_ReturnType UdpNm_SetNodeId(uint8 channel, uint8 NodeId)
 uint8 UdpNm_GetNodeId(uint8 channel)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0U;
     }
     return UdpNm_Channels[channel].nodeId;
@@ -389,6 +459,8 @@ Std_ReturnType UdpNm_GetPduData(uint8 channel, uint8 *data, uint8 *length)
 
     if ((UdpNm_Initialized == FALSE) || (channel >= UDPNM_NUM_CHANNELS) ||
         (data == NULL_PTR) || (length == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     UdpNm_BuildPdu(channel);
@@ -405,6 +477,8 @@ Std_ReturnType UdpNm_SetUserData(uint8 channel, const uint8 *data, uint8 length)
 
     if ((channel >= UDPNM_NUM_CHANNELS) || (data == NULL_PTR) ||
         (length > UDPNM_USER_DATA_LENGTH) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     for (i = 0U; i < length; ++i) {
@@ -420,27 +494,26 @@ void UdpNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
     uint8 i;
     uint8 copyLen;
     uint32 pnc = 0UL;
-    uint8 pnOffset;
 
     if ((UdpNm_Initialized == FALSE) || (PduInfoPtr == NULL_PTR) ||
         (PduInfoPtr->SduDataPtr == NULL_PTR) ||
-        (PduInfoPtr->SduLength < 8U)) {
+        (PduInfoPtr->SduLength < UDPNM_PDU_LENGTH)) {
         return;
     }
     nm = &UdpNm_Channels[channel];
-    copyLen = (PduInfoPtr->SduLength > UDPNM_PDU_LENGTH)
-                  ? UDPNM_PDU_LENGTH : (uint8)PduInfoPtr->SduLength;
+    copyLen = UDPNM_PDU_LENGTH;
     for (i = 0U; i < copyLen; ++i) {
         nm->pdu[i] = PduInfoPtr->SduDataPtr[i];
     }
-    if (PduInfoPtr->SduLength >= UDPNM_PN_VECTOR_LENGTH) {
-        pnOffset = (uint8)(PduInfoPtr->SduLength - UDPNM_PN_VECTOR_LENGTH);
-        pnc = ((uint32)PduInfoPtr->SduDataPtr[pnOffset] << 24U) |
-              ((uint32)PduInfoPtr->SduDataPtr[pnOffset + 1U] << 16U) |
-              ((uint32)PduInfoPtr->SduDataPtr[pnOffset + 2U] << 8U) |
-              (uint32)PduInfoPtr->SduDataPtr[pnOffset + 3U];
-    }
+    pnc = ((uint32)nm->pdu[UDPNM_PN_OFFSET] << 24U) |
+          ((uint32)nm->pdu[UDPNM_PN_OFFSET + 1U] << 16U) |
+          ((uint32)nm->pdu[UDPNM_PN_OFFSET + 2U] << 8U) |
+          (uint32)nm->pdu[UDPNM_PN_OFFSET + 3U];
     nm->pncVector = pnc & nm->pncFilter;
+    if (Pnc_IsInitialized() == TRUE) {
+        (void)Pnc_ParseRxPnValue(channel, nm->pncVector);
+    }
+    nm->pncTimer = 0UL;
     nm->timeoutTimer = 0UL;
     nm->nmPduReceived = TRUE;
     ++UdpNm_Statistics.RxFrames;
@@ -455,6 +528,7 @@ void UdpNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
         /* NORMAL 由主函数复位超时。 */
     }
     UdpNm_UpdateSdCooperation(channel);
+    UdpNm_SyncComMode();
 }
 
 void UdpNm_TxConfirmation(PduIdType TxPduId)
@@ -465,6 +539,8 @@ void UdpNm_TxConfirmation(PduIdType TxPduId)
 uint32 UdpNm_GetPncVector(uint8 channel)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0UL;
     }
     return UdpNm_Channels[channel].pncVector;
@@ -473,6 +549,8 @@ uint32 UdpNm_GetPncVector(uint8 channel)
 Std_ReturnType UdpNm_SetPncFilterMask(uint8 channel, uint32 mask)
 {
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     UdpNm_Channels[channel].pncFilter = mask;
@@ -485,22 +563,23 @@ Std_ReturnType UdpNm_SetPncSdMapping(uint8 channel, uint32 pncMask,
     UdpNm_ChannelType *nm;
 
     if ((channel >= UDPNM_NUM_CHANNELS) || (UdpNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     nm = &UdpNm_Channels[channel];
     if ((nm->sdMappingEnabled == TRUE) && (nm->sdServiceActive == TRUE) &&
         ((pncMask != nm->pncSdMask) || (serviceId != nm->sdServiceId) ||
          (instanceId != nm->sdInstanceId))) {
-        if (SomeIpSd_StopOfferService(nm->sdServiceId,
-                                      nm->sdInstanceId) == E_OK) {
-            nm->sdServiceActive = FALSE;
-        }
+        (void)SomeIpSd_StopOfferService(nm->sdServiceId, nm->sdInstanceId);
+        nm->sdServiceActive = FALSE;
     }
     if (pncMask == 0UL) {
         nm->sdMappingEnabled = FALSE;
         nm->pncSdMask = 0UL;
         nm->sdServiceId = 0U;
         nm->sdInstanceId = 0U;
+        nm->sdServiceActive = FALSE;
     } else {
         nm->sdMappingEnabled = TRUE;
         nm->pncSdMask = pncMask;
@@ -514,6 +593,9 @@ Std_ReturnType UdpNm_SetPncSdMapping(uint8 channel, uint32 pncMask,
 Std_ReturnType UdpNm_GetStatistics(UdpNm_StatisticsType *stats)
 {
     if ((UdpNm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_UDPNM, BSW_API_GET_MODE,
+                       (UdpNm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                    : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = UdpNm_Statistics;

@@ -41,6 +41,9 @@ typedef struct Pnc_StatisticsType_tag {
 /** @brief 初始化 PNC 模块（默认映射：PNC n → 通道 n%4，位位置 n）。 */
 Std_ReturnType Pnc_Init(void);
 
+/** @brief 查询 PNC 模块是否已初始化。 */
+boolean Pnc_IsInitialized(void);
+
 /** @brief 本地请求激活 PNC。 */
 Std_ReturnType Pnc_Request(uint16 pncId);
 
@@ -66,6 +69,12 @@ void Pnc_CalcTxPnVector(uint8 ChannelIdx, uint8 *pPnVector);
 
 /** @brief 按通道解析接收 PN 位向量并置位远端请求。 */
 Std_ReturnType Pnc_ParseRxPnVector(uint8 ChannelIdx, const uint8 *pPnVector);
+
+/** @brief 计算通道发送 PN 向量并转换为 Nm 模块 32 位数值表示。 */
+Std_ReturnType Pnc_CalcTxPnValue(uint8 ChannelIdx, uint32 *pPnValue);
+
+/** @brief 将 Nm 模块 32 位 PN 数值转换为 PNC 位向量并解析远端请求。 */
+Std_ReturnType Pnc_ParseRxPnValue(uint8 ChannelIdx, uint32 pnValue);
 
 /** @brief 设置 PREPARE_SLEEP 超时（主函数周期数）。 */
 Std_ReturnType Pnc_SetPrepareSleepTime(uint16 cycles);

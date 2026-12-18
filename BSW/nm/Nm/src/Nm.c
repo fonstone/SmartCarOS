@@ -5,6 +5,7 @@
 
 #include "Nm.h"
 #include "ComM.h"
+#include "Pnc.h"
 #include "Det.h"
 
 #define NM_CTRL_REPEAT_MSG_REQ      ((uint8)0x01U)
@@ -38,6 +39,7 @@ static const Nm_ChannelConfigType Nm_ChannelConfig[NM_MAX_CHANNEL_NUM] = {
 
 static Nm_ChannelStateType Nm_Channels[NM_MAX_CHANNEL_NUM];
 static Nm_StatisticsType Nm_Statistics;
+static boolean Nm_ComActive[NM_MAX_CHANNEL_NUM];
 static boolean Nm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -76,6 +78,24 @@ static uint32 Nm_MsToCycles(uint32 ms)
     return (cycles == 0UL) ? 1UL : cycles;
 }
 
+static void Nm_ComNetworkMode(uint8 channel)
+{
+    ComM_Nm_NetworkMode(channel);
+    Nm_ComActive[channel] = TRUE;
+}
+
+static void Nm_ComPrepareBusSleep(uint8 channel)
+{
+    ComM_Nm_PrepareBusSleepMode(channel);
+    Nm_ComActive[channel] = TRUE;
+}
+
+static void Nm_ComBusSleep(uint8 channel)
+{
+    ComM_Nm_BusSleepMode(channel);
+    Nm_ComActive[channel] = FALSE;
+}
+
 static uint8 Nm_ChannelOfRxPdu(PduIdType RxPduId)
 {
     uint8 ch;
@@ -105,7 +125,15 @@ static void Nm_BuildPdu(uint8 channel)
     const Nm_ChannelConfigType *cfg = &Nm_ChannelConfig[channel];
     uint8 control = 0U;
     uint8 i;
+    uint32 txPnc = ctrl->pncVector;
 
+    if (Pnc_IsInitialized() == TRUE) {
+        uint32 localPnc = 0UL;
+
+        if (Pnc_CalcTxPnValue(channel, &localPnc) == E_OK) {
+            txPnc |= localPnc;
+        }
+    }
     if (ctrl->repeatCounter > 0U) {
         control |= NM_CTRL_REPEAT_MSG_REQ;
     }
@@ -126,12 +154,12 @@ static void Nm_BuildPdu(uint8 channel)
         ctrl->txPduBuf[2U + i] = ctrl->userData[i];
     }
     if (cfg->pnSupport == TRUE) {
-        ctrl->txPduBuf[NM_PN_OFFSET] = (uint8)(ctrl->pncVector >> 24U);
+        ctrl->txPduBuf[NM_PN_OFFSET] = (uint8)(txPnc >> 24U);
         ctrl->txPduBuf[NM_PN_OFFSET + 1U] =
-            (uint8)((ctrl->pncVector >> 16U) & 0xFFU);
+            (uint8)((txPnc >> 16U) & 0xFFU);
         ctrl->txPduBuf[NM_PN_OFFSET + 2U] =
-            (uint8)((ctrl->pncVector >> 8U) & 0xFFU);
-        ctrl->txPduBuf[NM_PN_OFFSET + 3U] = (uint8)(ctrl->pncVector & 0xFFU);
+            (uint8)((txPnc >> 8U) & 0xFFU);
+        ctrl->txPduBuf[NM_PN_OFFSET + 3U] = (uint8)(txPnc & 0xFFU);
     } else {
         for (i = NM_PN_OFFSET; i < NM_PDU_LENGTH; ++i) {
             ctrl->txPduBuf[i] = 0U;
@@ -182,6 +210,7 @@ static void Nm_AgeNodes(uint8 channel)
                 --ctrl->nodes[i].timer;
             }
             if (ctrl->nodes[i].timer == 0UL) {
+                ctrl->nodes[i].used = FALSE;
                 ctrl->nodes[i].online = FALSE;
                 ctrl->nodes[i].readySleep = FALSE;
             }
@@ -205,7 +234,7 @@ static void Nm_EnterNormal(uint8 channel, boolean fromWakeup)
     if (fromWakeup == TRUE) {
         ctrl->wakeUpBit = TRUE;
         ++Nm_Statistics.Wakeups;
-        ComM_Nm_NetworkMode(channel);
+        Nm_ComNetworkMode(channel);
     }
 }
 
@@ -218,6 +247,10 @@ void Nm_Init(void)
         Nm_ChannelCtrlType *ctrl = &Nm_Channels[ch].ctrl;
         const Nm_ChannelConfigType *cfg = &Nm_ChannelConfig[ch];
 
+        if (Nm_ComActive[ch] == TRUE) {
+            ComM_Nm_BusSleepMode(ch);
+            Nm_ComActive[ch] = FALSE;
+        }
         ctrl->state = NM_STATE_BUS_SLEEP;
         ctrl->networkRequest = FALSE;
         ctrl->passiveWakeup = FALSE;
@@ -266,6 +299,7 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
     uint32 cycleCycles;
     uint32 timeoutCycles;
     uint32 readySleepCycles;
+    uint8 i;
 
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_MAX_CHANNEL_NUM)) {
         return;
@@ -303,16 +337,18 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
             ++Nm_Statistics.MessageTimeouts;
             break;
         }
-        if (ctrl->networkRequest == FALSE) {
-            Nm_SetState(ChannelIdx, NM_STATE_READY_SLEEP);
+        if ((cfg->fastSleepEnable == TRUE) &&
+            (ctrl->allNodesReady == TRUE) &&
+            (ctrl->networkRequest == FALSE)) {
+            Nm_SetState(ChannelIdx, NM_STATE_PREPARE_BUS_SLEEP);
             ctrl->readySleepTimer = 0UL;
             ctrl->nmPduReceived = FALSE;
             break;
         }
-        if ((cfg->fastSleepEnable == TRUE) &&
-            (ctrl->allNodesReady == TRUE)) {
-            Nm_SetState(ChannelIdx, NM_STATE_PREPARE_BUS_SLEEP);
+        if (ctrl->networkRequest == FALSE) {
+            Nm_SetState(ChannelIdx, NM_STATE_READY_SLEEP);
             ctrl->readySleepTimer = 0UL;
+            ctrl->nmPduReceived = FALSE;
             break;
         }
         if (ctrl->repeatCounter > 0U) {
@@ -342,7 +378,7 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
             ctrl->nmPduReceived = FALSE;
             Nm_EnterNormal(ChannelIdx, fromPassive);
             if (fromPassive == FALSE) {
-                ComM_Nm_NetworkMode(ChannelIdx);
+                Nm_ComNetworkMode(ChannelIdx);
             }
         } else if (ctrl->readySleepTimer >= readySleepCycles) {
             Nm_SetState(ChannelIdx, NM_STATE_PREPARE_BUS_SLEEP);
@@ -353,7 +389,7 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
         break;
 
     case NM_STATE_PREPARE_BUS_SLEEP:
-        ComM_Nm_PrepareBusSleepMode(ChannelIdx);
+        Nm_ComPrepareBusSleep(ChannelIdx);
         Nm_SetState(ChannelIdx, NM_STATE_READY_BUS_SLEEP);
         ctrl->readySleepTimer = 0UL;
         break;
@@ -368,7 +404,7 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
             ctrl->nmPduReceived = FALSE;
             Nm_EnterNormal(ChannelIdx, fromPassive);
             if (fromPassive == FALSE) {
-                ComM_Nm_NetworkMode(ChannelIdx);
+                Nm_ComNetworkMode(ChannelIdx);
             }
         } else {
             ++ctrl->readySleepTimer;
@@ -378,8 +414,15 @@ void Nm_MainFunctionChannel(uint8 ChannelIdx)
                 ctrl->wakeUpBit = FALSE;
                 ctrl->pncVector = 0UL;
                 ctrl->nmPduReceived = FALSE;
+                ctrl->allNodesReady = FALSE;
+                for (i = 0U; i < NM_MAX_NODES; ++i) {
+                    ctrl->nodes[i].used = FALSE;
+                    ctrl->nodes[i].online = FALSE;
+                    ctrl->nodes[i].readySleep = FALSE;
+                    ctrl->nodes[i].timer = 0UL;
+                }
                 ++Nm_Statistics.Sleeps;
-                ComM_Nm_BusSleepMode(ChannelIdx);
+                Nm_ComBusSleep(ChannelIdx);
             }
         }
         break;
@@ -430,13 +473,16 @@ Std_ReturnType Nm_PassiveStartUp(uint8 ChannelIdx)
         BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-    Nm_Channels[ChannelIdx].ctrl.passiveWakeup = TRUE;
+    if (Nm_Channels[ChannelIdx].ctrl.state != NM_STATE_NORMAL) {
+        Nm_Channels[ChannelIdx].ctrl.passiveWakeup = TRUE;
+    }
     return E_OK;
 }
 
 uint8 Nm_GetState(uint8 ChannelIdx)
 {
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
         return NM_STATE_BUS_SLEEP;
     }
     return Nm_Channels[ChannelIdx].ctrl.state;
@@ -455,6 +501,7 @@ Std_ReturnType Nm_SetNodeAddress(uint8 ChannelIdx, uint8 NodeId)
 uint8 Nm_GetNodeAddress(uint8 ChannelIdx)
 {
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
         return 0U;
     }
     return Nm_Channels[ChannelIdx].ctrl.nodeId;
@@ -489,17 +536,20 @@ void Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
     ctrl->messageTimeoutTimer = 0UL;
     ++Nm_Statistics.RxFrames;
 
-    if (cfg->pnSupport == TRUE) {
-        if (PduInfoPtr->SduLength >= (uint16)(NM_PN_OFFSET +
-                                              cfg->pnVectorLen)) {
-            uint32 pnc = 0UL;
+    if ((cfg->pnSupport == TRUE) && (cfg->pnVectorLen > 0U) &&
+        (cfg->pnVectorLen <= NM_PN_VECTOR_LENGTH) &&
+        (PduInfoPtr->SduLength >= (uint16)(NM_PN_OFFSET +
+                                           cfg->pnVectorLen))) {
+        uint32 pnc = 0UL;
 
-            pnc = ((uint32)PduInfoPtr->SduDataPtr[NM_PN_OFFSET] << 24U) |
-                  ((uint32)PduInfoPtr->SduDataPtr[NM_PN_OFFSET + 1U] << 16U) |
-                  ((uint32)PduInfoPtr->SduDataPtr[NM_PN_OFFSET + 2U] << 8U) |
-                  (uint32)PduInfoPtr->SduDataPtr[NM_PN_OFFSET + 3U];
-            ctrl->pncVector = pnc & ctrl->pncFilter;
-            ++Nm_Statistics.PncRxCount;
+        for (i = 0U; i < cfg->pnVectorLen; ++i) {
+            pnc = (pnc << 8U) |
+                  (uint32)PduInfoPtr->SduDataPtr[NM_PN_OFFSET + i];
+        }
+        ctrl->pncVector = pnc & ctrl->pncFilter;
+        ++Nm_Statistics.PncRxCount;
+        if (Pnc_IsInitialized() == TRUE) {
+            (void)Pnc_ParseRxPnValue(channel, ctrl->pncVector);
         }
     }
     /* 更新节点在线/ReadySleep 状态。 */
@@ -544,8 +594,13 @@ Std_ReturnType Nm_GetPduData(uint8 ChannelIdx, uint8 *data, uint8 *length)
 {
     uint8 i;
 
-    if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS) ||
-        (data == NULL_PTR) || (length == NULL_PTR)) {
+    if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if ((data == NULL_PTR) || (length == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     Nm_BuildPdu(ChannelIdx);
@@ -561,9 +616,18 @@ Std_ReturnType Nm_SetUserData(uint8 ChannelIdx, const uint8 *data,
 {
     uint8 i;
 
-    if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS) ||
-        (data == NULL_PTR) || (length > NM_USER_DATA_LENGTH)) {
-        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE, BSW_E_PARAM_LENGTH);
+    if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if (data == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (length > NM_USER_DATA_LENGTH) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_LENGTH);
         return E_NOT_OK;
     }
     for (i = 0U; i < length; ++i) {
@@ -575,6 +639,7 @@ Std_ReturnType Nm_SetUserData(uint8 ChannelIdx, const uint8 *data,
 uint32 Nm_GetPncVector(uint8 ChannelIdx)
 {
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
         return 0UL;
     }
     return Nm_Channels[ChannelIdx].ctrl.pncVector;
@@ -583,6 +648,7 @@ uint32 Nm_GetPncVector(uint8 ChannelIdx)
 Std_ReturnType Nm_SetPncFilterMask(uint8 ChannelIdx, uint32 mask)
 {
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     Nm_Channels[ChannelIdx].ctrl.pncFilter = mask;
@@ -594,6 +660,7 @@ boolean Nm_IsNodeOnline(uint8 ChannelIdx, uint8 NodeId)
     uint8 i;
 
     if ((Nm_Initialized == FALSE) || (ChannelIdx >= NM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
         return FALSE;
     }
     for (i = 0U; i < NM_MAX_NODES; ++i) {
@@ -609,6 +676,9 @@ boolean Nm_IsNodeOnline(uint8 ChannelIdx, uint8 NodeId)
 Std_ReturnType Nm_GetStatistics(Nm_StatisticsType *stats)
 {
     if ((Nm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_NM, BSW_API_GET_MODE,
+                       (Nm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = Nm_Statistics;

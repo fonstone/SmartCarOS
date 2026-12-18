@@ -57,6 +57,7 @@
 #include "DoIP.h"
 #include "Nm.h"
 #include "UdpNm.h"
+#include "Pnc.h"
 #include "J1939Nm.h"
 #include "J1939Rm.h"
 #include "OsekNM.h"
@@ -132,6 +133,7 @@ void EcuM_Init(void)
     (void)IpduM_Init();
     (void)ComXf_Init();
     (void)ComM_Init();
+    (void)Pnc_Init();
 
     /* CAN：控制器 → 收发器 → 接口 → 状态机 → 传输层 → NM/时间同步。 */
     Can_Init();

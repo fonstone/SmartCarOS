@@ -117,10 +117,24 @@ Std_ReturnType J1939Rm_Request(uint32 pgn, uint8 priority, uint8 destination,
     uint8 worstPriority = 0U;
     boolean preempt = FALSE;
 
-    if ((J1939Rm_Initialized == FALSE) || (data == NULL_PTR) ||
-        (length > 8U) || (priority > 7U)) {
+    if (J1939Rm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (data == NULL_PTR) {
         BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_TRANSMIT,
                        BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (length > 8U) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    if (priority > 7U) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
 
@@ -194,6 +208,8 @@ Std_ReturnType J1939Rm_Cancel(uint32 pgn)
     uint8 i;
 
     if (J1939Rm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_CANCEL_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
         return E_NOT_OK;
     }
     for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
@@ -205,6 +221,8 @@ Std_ReturnType J1939Rm_Cancel(uint32 pgn)
             return E_OK;
         }
     }
+    BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_CANCEL_TRANSMIT,
+                   BSW_E_PARAM_ID);
     return E_NOT_OK;
 }
 
@@ -213,6 +231,8 @@ J1939Rm_StatusType J1939Rm_GetStatus(uint32 pgn)
     uint8 i;
 
     if (J1939Rm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
         return J1939RM_STATUS_FREE;
     }
     for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
@@ -228,6 +248,9 @@ Std_ReturnType J1939Rm_SetBandwidthLimit(uint8 maxFramesPerCycle)
 {
     if ((J1939Rm_Initialized == FALSE) || (maxFramesPerCycle == 0U) ||
         (maxFramesPerCycle > J1939RM_QUEUE_SIZE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_SET_MODE,
+                       (J1939Rm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                      : BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     J1939Rm_BandwidthLimit = maxFramesPerCycle;
@@ -237,6 +260,9 @@ Std_ReturnType J1939Rm_SetBandwidthLimit(uint8 maxFramesPerCycle)
 Std_ReturnType J1939Rm_GetStatistics(J1939Rm_StatisticsType *stats)
 {
     if ((J1939Rm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939RM, BSW_API_GET_MODE,
+                       (J1939Rm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                      : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = J1939Rm_Statistics;

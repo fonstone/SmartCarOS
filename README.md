@@ -90,7 +90,7 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 编码规范扫描 | `tools/check_standard.ps1`：418 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 51 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 52 项全通过（含 ASan/UBSan） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
 | 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
 

@@ -561,6 +561,343 @@ static void test_osek_nm_direct_ring(void)
 }
 
 /**
+ * @brief  边界场景：节点表复用、PNC 超时、短帧、重初始化、多通道 ComM、DET。
+ */
+static void test_nm_edge_cases_and_reinit(void)
+{
+    uint8 frame[10];
+    uint8 shortFrame[9];
+    uint8 pdu[12];
+    uint8 pduLen = 0U;
+    uint8 data[8] = { 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U };
+    PduInfoType info;
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+    SomeIp_StatisticsType sdStats;
+    J1939Nm_StatisticsType jStats;
+    Det_ErrorEntryType det;
+    uint8 mask = 0U;
+    uint8 bitPos = 0xFFU;
+    uint32 before = 0UL;
+    uint32 beforeClaims;
+    uint32 beforeTx;
+    uint8 i;
+    uint16 j;
+
+    TEST_BEGIN("NM edge cases / short frames / reinit");
+
+    /* PNC 重初始化不得清掉其他用户通过 ComM 设置的请求与通道映射。 */
+    Det_Init();
+    ComM_Init();
+    TEST_ASSERT_EQ(E_OK, ComM_RequestPNC(5U));
+    TEST_ASSERT_EQ(E_OK, ComM_SetPncChannelMapping(6U, 0x02U));
+    TEST_ASSERT_EQ(E_OK, Pnc_Init());
+    TEST_ASSERT(ComM_GetPNCStatus(5U) == TRUE);
+    TEST_ASSERT_EQ(E_OK, ComM_GetPncChannelMask(6U, &mask));
+    TEST_ASSERT_EQ(0x02U, mask);
+    TEST_ASSERT_EQ(E_OK, Pnc_GetMappedChannels(6U, &mask, &bitPos));
+    TEST_ASSERT_EQ(0x02U, mask);
+    TEST_ASSERT_EQ(6U, bitPos);
+
+    /* PNC 字节向量与 Nm 32 位数值桥接，并作用于 UdpNm 发送 PN 字节。 */
+    TEST_ASSERT_EQ(E_OK, Pnc_Init());
+    TEST_ASSERT_EQ(E_OK, Pnc_SetChannelMapping(0U, 0x03U, 0U));
+    TEST_ASSERT_EQ(E_OK, Pnc_Request(0U));
+    {
+        uint32 pncValue = 0UL;
+
+        TEST_ASSERT_EQ(E_OK, Pnc_CalcTxPnValue(0U, &pncValue));
+        TEST_ASSERT_EQ(1UL, pncValue);
+        TEST_ASSERT_EQ(E_OK, Pnc_Init());
+        TEST_ASSERT_EQ(E_OK, Pnc_SetChannelMapping(0U, 0x02U, 3U));
+        TEST_ASSERT_EQ(E_OK, Pnc_ParseRxPnValue(1U, 0x00000008UL));
+        TEST_ASSERT_EQ(PNC_STATE_ACTIVE, Pnc_GetState(0U));
+        TEST_ASSERT_EQ(E_OK, Pnc_Init());
+    }
+    Det_Init();
+    ComM_Init();
+    Pnc_Init();
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, Pnc_SetChannelMapping(0U, 0x01U, 0U));
+    TEST_ASSERT_EQ(E_OK, Pnc_Request(0U));
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRequest(0U));
+    UdpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, UdpNm_GetPduData(0U, pdu, &pduLen));
+    TEST_ASSERT_EQ(0x01U, pdu[9]);
+    TEST_ASSERT_EQ(E_OK, Pnc_Init());
+
+    /* NORMAL 中 PassiveStartUp 不得残留唤醒标志导致释放后立即回 NORMAL。 */
+    Det_Init();
+    ComM_Init();
+    Nm_Init();
+    TEST_ASSERT_EQ(E_OK, Nm_NetworkRequest(1U));
+    Nm_MainFunction();
+    TEST_ASSERT_EQ(NM_STATE_NORMAL, Nm_GetState(1U));
+    TEST_ASSERT_EQ(E_OK, Nm_PassiveStartUp(1U));
+    TEST_ASSERT_EQ(E_OK, Nm_NetworkRelease(1U));
+    Nm_MainFunction();
+    TEST_ASSERT_EQ(NM_STATE_READY_SLEEP, Nm_GetState(1U));
+    Nm_MainFunction();
+    TEST_ASSERT_EQ(NM_STATE_READY_SLEEP, Nm_GetState(1U));
+
+    /* 通用 Nm 节点表在 8 个节点超时后必须可复用。 */
+    Det_Init();
+    ComM_Init();
+    Nm_Init();
+    (void)memset(frame, 0, sizeof(frame));
+    for (i = 0U; i < 8U; ++i) {
+        frame[1] = (uint8)(0x10U + i);
+        info.SduDataPtr = frame;
+        info.SduMetaDataPtr = NULL_PTR;
+        info.SduLength = 10U;
+        Nm_RxIndication(0U, &info);
+    }
+    for (i = 0U; i < 200U; ++i) {
+        Nm_MainFunctionChannel(0U);
+    }
+    frame[1] = 0x99U;
+    Nm_RxIndication(0U, &info);
+    TEST_ASSERT(Nm_IsNodeOnline(0U, 0x99U) == TRUE);
+
+    /* CanNm 节点表复用 + 非 CAN 通道不得驱动 LIN ComM 通道。 */
+    Det_Init();
+    ComM_Init();
+    CanNm_Init();
+    (void)memset(frame, 0, sizeof(frame));
+    for (i = 0U; i < 8U; ++i) {
+        frame[1] = (uint8)(0x20U + i);
+        info.SduDataPtr = frame;
+        info.SduLength = 8U;
+        CanNm_RxIndication(0U, &info);
+    }
+    for (i = 0U; i < 200U; ++i) {
+        CanNm_MainFunction();
+    }
+    frame[1] = 0x98U;
+    CanNm_RxIndication(0U, &info);
+    TEST_ASSERT(CanNm_IsNodeOnline(0U, 0x98U) == TRUE);
+    TEST_ASSERT_EQ(E_OK, CanNm_NetworkRequest(2U));
+    CanNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+
+    /* J1939Nm 节点表复用。 */
+    Det_Init();
+    ComM_Init();
+    J1939Nm_Init();
+    (void)memset(frame, 0, sizeof(frame));
+    frame[0] = J1939NM_MSG_NM;
+    for (i = 0U; i < 8U; ++i) {
+        frame[1] = (uint8)(0x30U + i);
+        info.SduDataPtr = frame;
+        info.SduLength = 8U;
+        J1939Nm_RxIndication(0U, &info);
+    }
+    for (i = 0U; i < 200U; ++i) {
+        J1939Nm_MainFunction();
+    }
+    frame[1] = 0x97U;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT(J1939Nm_IsNodeOnline(0U, 0x97U) == TRUE);
+
+    /* UdpNm 短帧忽略、活动请求下 PNC 超时清理。 */
+    Det_Init();
+    ComM_Init();
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRequest(0U));
+    UdpNm_MainFunction();
+    (void)memset(frame, 0, sizeof(frame));
+    frame[0] = 0x02U;
+    frame[1] = 0x50U;
+    frame[9] = 0x01U;
+    info.SduDataPtr = frame;
+    info.SduLength = 10U;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
+    TEST_ASSERT_EQ(PNC_STATE_ACTIVE, Pnc_GetState(0U));
+    (void)memset(shortFrame, 0x5A, sizeof(shortFrame));
+    info.SduDataPtr = shortFrame;
+    info.SduLength = 8U;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
+    info.SduLength = 9U;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
+    for (i = 0U; i < 200U; ++i) {
+        UdpNm_MainFunction();
+    }
+    TEST_ASSERT_EQ(UDPNM_STATE_NORMAL, UdpNm_GetState(0U));
+    TEST_ASSERT_EQ(0UL, UdpNm_GetPncVector(0U));
+    TEST_ASSERT_EQ(E_OK, Pnc_Init());
+    TEST_ASSERT_EQ(E_OK, UdpNm_GetPduData(0U, pdu, &pduLen));
+    TEST_ASSERT_EQ(0x00U, pdu[9]);
+
+    /* UdpNm 重初始化停止已 Offer 服务并释放共享 ComM 请求。 */
+    Det_Init();
+    ComM_Init();
+    SomeIp_Init();
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, UdpNm_SetPncSdMapping(0U, 0x01UL, 0x4444U, 1U));
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRequest(0U));
+    UdpNm_MainFunction();
+    (void)memset(frame, 0, sizeof(frame));
+    frame[9] = 0x01U;
+    info.SduDataPtr = frame;
+    info.SduLength = 10U;
+    UdpNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&sdStats));
+    before = sdStats.SdTx;
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, SomeIp_GetStatistics(&sdStats));
+    TEST_ASSERT(sdStats.SdTx > before);
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(3U, &mode));
+    TEST_ASSERT_EQ(COMM_NO_COMMUNICATION, mode);
+
+    /* LinNm 短帧忽略；多通道共享 ComM 时一通道休眠不得释放其它活动通道。 */
+    Det_Init();
+    ComM_Init();
+    LinNm_Init();
+    (void)memset(frame, 0, sizeof(frame));
+    frame[7] = 0x01U;
+    info.SduDataPtr = frame;
+    info.SduLength = 8U;
+    LinNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, LinNm_GetPncVector(0U));
+    (void)memset(shortFrame, 0x55, 4U);
+    info.SduDataPtr = shortFrame;
+    info.SduLength = 4U;
+    LinNm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(1UL, LinNm_GetPncVector(0U));
+    LinNm_Init();
+    TEST_ASSERT_EQ(E_OK, LinNm_NetworkRequest(0U));
+    TEST_ASSERT_EQ(E_OK, LinNm_NetworkRequest(1U));
+    LinNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+    TEST_ASSERT_EQ(E_OK, LinNm_NetworkRelease(0U));
+    for (j = 0U; j < 400U; ++j) {
+        LinNm_MainFunction();
+    }
+    TEST_ASSERT_EQ(LINNM_STATE_NORMAL, LinNm_GetState(1U));
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(2U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+
+    /* UdpNm 双通道共享 ComM：通道 0 休眠时通道 1 仍保持请求。 */
+    Det_Init();
+    ComM_Init();
+    UdpNm_Init();
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRequest(0U));
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRequest(1U));
+    UdpNm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, UdpNm_NetworkRelease(0U));
+    for (j = 0U; j < 400U; ++j) {
+        UdpNm_MainFunction();
+    }
+    TEST_ASSERT_EQ(UDPNM_STATE_NORMAL, UdpNm_GetState(1U));
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(3U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+
+    /* J1939 短报文忽略、最大地址 Cannot Claim、请求地址回复与 ComM 时序。 */
+    Det_Init();
+    ComM_Init();
+    J1939Nm_Init();
+    TEST_ASSERT_EQ(E_OK, J1939Nm_SetName(0U, 0x000000000005ULL));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_SetPreferredAddress(0U, 0x80U));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_StartAddressClaim(0U));
+    J1939Nm_MainFunction();
+    for (i = 0U; i < 11U; ++i) {
+        J1939Nm_MainFunction();
+    }
+    (void)memset(frame, 0, sizeof(frame));
+    frame[0] = J1939NM_MSG_ADDRESS_CLAIM;
+    frame[1] = 0x80U;
+    frame[7] = 0x03U;
+    info.SduDataPtr = frame;
+    info.SduLength = 8U;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(J1939NM_AC_CANNOT_CLAIM,
+                   J1939Nm_GetAddressClaimState(0U));
+    TEST_ASSERT_EQ(0x81U, J1939Nm_GetAddress(0U));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_GetStatistics(&jStats));
+    before = jStats.Conflicts;
+    frame[0] = J1939NM_MSG_ADDRESS_CLAIM;
+    frame[1] = 0x81U;
+    frame[7] = 0x00U;
+    info.SduDataPtr = frame;
+    info.SduLength = 2U;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(0x81U, J1939Nm_GetAddress(0U));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_GetStatistics(&jStats));
+    TEST_ASSERT_EQ(before, jStats.Conflicts);
+
+    Det_Init();
+    ComM_Init();
+    J1939Nm_Init();
+    TEST_ASSERT_EQ(E_OK, J1939Nm_SetName(0U, 0x000000000005ULL));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_SetPreferredAddress(0U, 0xFDU));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_StartAddressClaim(0U));
+    J1939Nm_MainFunction();
+    (void)memset(frame, 0, sizeof(frame));
+    frame[0] = J1939NM_MSG_CANNOT_CLAIM;
+    frame[1] = 0xFDU;
+    info.SduDataPtr = frame;
+    info.SduLength = 8U;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(J1939NM_AC_CANNOT_CLAIM,
+                   J1939Nm_GetAddressClaimState(0U));
+    TEST_ASSERT_EQ(J1939NM_NULL_ADDRESS, J1939Nm_GetAddress(0U));
+    TEST_ASSERT_EQ(E_OK, J1939Nm_GetStatistics(&jStats));
+    beforeClaims = jStats.AddressClaims;
+    beforeTx = jStats.TxFrames;
+    frame[0] = J1939NM_MSG_REQUEST_ADDRESS;
+    frame[1] = J1939NM_NULL_ADDRESS;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(E_OK, J1939Nm_GetStatistics(&jStats));
+    TEST_ASSERT_EQ(beforeClaims, jStats.AddressClaims);
+    TEST_ASSERT(jStats.TxFrames > beforeTx);
+
+    Det_Init();
+    ComM_Init();
+    J1939Nm_Init();
+    TEST_ASSERT_EQ(E_OK, J1939Nm_NetworkRequest(0U));
+    J1939Nm_MainFunction();
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+    (void)memset(frame, 0, sizeof(frame));
+    frame[0] = J1939NM_MSG_COMMAND_SLEEP;
+    frame[1] = J1939NM_NULL_ADDRESS;
+    info.SduDataPtr = frame;
+    info.SduLength = 8U;
+    J1939Nm_RxIndication(0U, &info);
+    TEST_ASSERT_EQ(J1939NM_STATE_READY_SLEEP, J1939Nm_GetState(0U));
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_FULL_COMMUNICATION, mode);
+    for (i = 0U; i < 150U; ++i) {
+        J1939Nm_MainFunction();
+    }
+    TEST_ASSERT_EQ(J1939NM_STATE_PREPARE_BUS_SLEEP, J1939Nm_GetState(0U));
+    J1939Nm_MainFunction();
+    TEST_ASSERT_EQ(J1939NM_STATE_READY_BUS_SLEEP, J1939Nm_GetState(0U));
+    TEST_ASSERT_EQ(E_OK, ComM_GetRequestedMode(0U, &mode));
+    TEST_ASSERT_EQ(COMM_SILENT_COMMUNICATION, mode);
+
+    /* DET 错误码区分长度错误，PNC 通道掩码拒绝越界位。 */
+    Det_Init();
+    J1939Rm_Init();
+    Det_Clear();
+    TEST_ASSERT_EQ(E_NOT_OK, J1939Rm_Request(0x100UL, 6U, 0xFFU, data, 9U));
+    TEST_ASSERT(Det_GetLastError(&det) == TRUE);
+    TEST_ASSERT_EQ(BSW_MODULE_ID_J1939RM, det.ModuleId);
+    TEST_ASSERT_EQ(BSW_API_TRANSMIT, det.ApiId);
+    TEST_ASSERT_EQ(BSW_E_PARAM_LENGTH, det.ErrorId);
+    TEST_ASSERT_EQ(E_OK, Pnc_Init());
+    Det_Clear();
+    TEST_ASSERT_EQ(E_NOT_OK, Pnc_SetChannelMapping(0U, 0x11U, 0U));
+    TEST_ASSERT(Det_GetLastError(&det) == TRUE);
+    TEST_ASSERT_EQ(BSW_MODULE_ID_PNC, det.ModuleId);
+    TEST_ASSERT_EQ(BSW_E_PARAM_VALUE, det.ErrorId);
+}
+
+/**
  * @brief  网络管理栈补全测试入口。
  */
 void run_nm_stack_tests(void)
@@ -573,4 +910,5 @@ void run_nm_stack_tests(void)
     test_j1939_nm_address_claim();
     test_j1939_rm_scheduling();
     test_osek_nm_direct_ring();
+    test_nm_edge_cases_and_reinit();
 }

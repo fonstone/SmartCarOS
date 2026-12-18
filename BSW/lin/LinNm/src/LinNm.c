@@ -6,6 +6,7 @@
 #include "LinNm.h"
 #include "LinIf.h"
 #include "ComM.h"
+#include "Pnc.h"
 #include "Det.h"
 
 typedef struct LinNm_ChannelType_tag {
@@ -33,6 +34,7 @@ typedef struct LinNm_ChannelType_tag {
 
 static LinNm_ChannelType LinNm_Channels[LINNM_NUM_CHANNELS];
 static LinNm_StatisticsType LinNm_Statistics;
+static ComM_ModeType LinNm_ComMode;
 static boolean LinNm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -71,12 +73,57 @@ static uint32 LinNm_MsToCycles(uint32 ms)
     return (cycles == 0UL) ? 1UL : cycles;
 }
 
+static ComM_ModeType LinNm_ChannelRequestedMode(const LinNm_ChannelType *nm)
+{
+    if ((nm->state == LINNM_STATE_NORMAL) ||
+        (nm->state == LINNM_STATE_READY_SLEEP)) {
+        return COMM_FULL_COMMUNICATION;
+    }
+    if ((nm->state == LINNM_STATE_PREPARE_BUS_SLEEP) ||
+        (nm->state == LINNM_STATE_READY_BUS_SLEEP)) {
+        return COMM_SILENT_COMMUNICATION;
+    }
+    return COMM_NO_COMMUNICATION;
+}
+
+static void LinNm_SyncComMode(void)
+{
+    ComM_ModeType mode = COMM_NO_COMMUNICATION;
+    uint8 ch;
+
+    for (ch = 0U; ch < LINNM_NUM_CHANNELS; ++ch) {
+        ComM_ModeType chMode =
+            LinNm_ChannelRequestedMode(&LinNm_Channels[ch]);
+        if (chMode > mode) {
+            mode = chMode;
+        }
+    }
+    if (mode != LinNm_ComMode) {
+        if (mode == COMM_FULL_COMMUNICATION) {
+            ComM_Nm_NetworkMode(LINNM_COMM_CHANNEL);
+        } else if (mode == COMM_SILENT_COMMUNICATION) {
+            ComM_Nm_PrepareBusSleepMode(LINNM_COMM_CHANNEL);
+        } else {
+            ComM_Nm_BusSleepMode(LINNM_COMM_CHANNEL);
+        }
+        LinNm_ComMode = mode;
+    }
+}
+
 static void LinNm_BuildPdu(uint8 channel)
 {
     LinNm_ChannelType *nm = &LinNm_Channels[channel];
     uint8 control = 0U;
     uint8 i;
+    uint32 txPnc = nm->pncVector;
 
+    if (Pnc_IsInitialized() == TRUE) {
+        uint32 localPnc = 0UL;
+
+        if (Pnc_CalcTxPnValue(channel, &localPnc) == E_OK) {
+            txPnc |= localPnc;
+        }
+    }
     if (nm->repeatCounter > 0U) {
         control |= LINNM_CTRL_REPEAT_MSG_REQ;
     }
@@ -96,12 +143,10 @@ static void LinNm_BuildPdu(uint8 channel)
     for (i = 0U; i < LINNM_USER_DATA_LENGTH; ++i) {
         nm->pdu[2U + i] = nm->userData[i];
     }
-    nm->pdu[LINNM_PN_OFFSET] = (uint8)(nm->pncVector >> 24U);
-    nm->pdu[LINNM_PN_OFFSET + 1U] =
-        (uint8)((nm->pncVector >> 16U) & 0xFFU);
-    nm->pdu[LINNM_PN_OFFSET + 2U] =
-        (uint8)((nm->pncVector >> 8U) & 0xFFU);
-    nm->pdu[LINNM_PN_OFFSET + 3U] = (uint8)(nm->pncVector & 0xFFU);
+    nm->pdu[LINNM_PN_OFFSET] = (uint8)(txPnc >> 24U);
+    nm->pdu[LINNM_PN_OFFSET + 1U] = (uint8)((txPnc >> 16U) & 0xFFU);
+    nm->pdu[LINNM_PN_OFFSET + 2U] = (uint8)((txPnc >> 8U) & 0xFFU);
+    nm->pdu[LINNM_PN_OFFSET + 3U] = (uint8)(txPnc & 0xFFU);
 }
 
 static void LinNm_SendPdu(uint8 channel)
@@ -138,7 +183,6 @@ static void LinNm_EnterNormal(uint8 channel, boolean fromWakeup)
     if (fromWakeup == TRUE) {
         nm->wakeUpBit = TRUE;
         ++LinNm_Statistics.Wakeups;
-        ComM_Nm_NetworkMode(LINNM_COMM_CHANNEL);
     }
 }
 
@@ -147,6 +191,9 @@ void LinNm_Init(void)
     uint8 ch;
     uint8 i;
 
+    if (LinNm_ComMode != COMM_NO_COMMUNICATION) {
+        ComM_Nm_BusSleepMode(LINNM_COMM_CHANNEL);
+    }
     for (ch = 0U; ch < LINNM_NUM_CHANNELS; ++ch) {
         LinNm_Channels[ch].state = LINNM_STATE_BUS_SLEEP;
         LinNm_Channels[ch].role = LINNM_ROLE_MASTER;
@@ -176,6 +223,7 @@ void LinNm_Init(void)
     LinNm_Statistics.Wakeups = 0UL;
     LinNm_Statistics.Sleeps = 0UL;
     LinNm_Statistics.MessageTimeouts = 0UL;
+    LinNm_ComMode = COMM_NO_COMMUNICATION;
     LinNm_Initialized = TRUE;
 }
 
@@ -248,9 +296,6 @@ void LinNm_MainFunction(void)
                 nm->passiveWakeup = FALSE;
                 nm->nmPduReceived = FALSE;
                 LinNm_EnterNormal(ch, fromPassive);
-                if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(LINNM_COMM_CHANNEL);
-                }
             } else if (nm->sleepTimer >= readySleepCycles) {
                 nm->state = LINNM_STATE_PREPARE_BUS_SLEEP;
                 nm->sleepTimer = 0UL;
@@ -260,7 +305,6 @@ void LinNm_MainFunction(void)
             break;
 
         case LINNM_STATE_PREPARE_BUS_SLEEP:
-            ComM_Nm_PrepareBusSleepMode(LINNM_COMM_CHANNEL);
             nm->state = LINNM_STATE_READY_BUS_SLEEP;
             nm->sleepTimer = 0UL;
             break;
@@ -274,9 +318,6 @@ void LinNm_MainFunction(void)
                 nm->passiveWakeup = FALSE;
                 nm->nmPduReceived = FALSE;
                 LinNm_EnterNormal(ch, fromPassive);
-                if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(LINNM_COMM_CHANNEL);
-                }
             } else {
                 ++nm->sleepTimer;
                 if (nm->sleepTimer >= readySleepCycles) {
@@ -286,7 +327,6 @@ void LinNm_MainFunction(void)
                     nm->pncVector = 0UL;
                     nm->nmPduReceived = FALSE;
                     ++LinNm_Statistics.Sleeps;
-                    ComM_Nm_BusSleepMode(LINNM_COMM_CHANNEL);
                 }
             }
             break;
@@ -296,6 +336,7 @@ void LinNm_MainFunction(void)
             break;
         }
     }
+    LinNm_SyncComMode();
 }
 
 Std_ReturnType LinNm_NetworkRequest(uint8 channel)
@@ -321,15 +362,21 @@ Std_ReturnType LinNm_NetworkRelease(uint8 channel)
 Std_ReturnType LinNm_PassiveStartUp(uint8 channel)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-    LinNm_Channels[channel].passiveWakeup = TRUE;
+    if (LinNm_Channels[channel].state != LINNM_STATE_NORMAL) {
+        LinNm_Channels[channel].passiveWakeup = TRUE;
+    }
     return E_OK;
 }
 
 uint8 LinNm_GetState(uint8 channel)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return LINNM_STATE_BUS_SLEEP;
     }
     return LinNm_Channels[channel].state;
@@ -339,6 +386,8 @@ Std_ReturnType LinNm_SetRole(uint8 channel, LinNm_RoleType role)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS) ||
         (role > LINNM_ROLE_SLAVE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     LinNm_Channels[channel].role = role;
@@ -348,6 +397,8 @@ Std_ReturnType LinNm_SetRole(uint8 channel, LinNm_RoleType role)
 LinNm_RoleType LinNm_GetRole(uint8 channel)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return LINNM_ROLE_MASTER;
     }
     return LinNm_Channels[channel].role;
@@ -356,6 +407,8 @@ LinNm_RoleType LinNm_GetRole(uint8 channel)
 Std_ReturnType LinNm_SetNodeId(uint8 channel, uint8 NodeId)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     LinNm_Channels[channel].nodeId = NodeId;
@@ -365,6 +418,8 @@ Std_ReturnType LinNm_SetNodeId(uint8 channel, uint8 NodeId)
 uint8 LinNm_GetNodeId(uint8 channel)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0U;
     }
     return LinNm_Channels[channel].nodeId;
@@ -376,6 +431,8 @@ Std_ReturnType LinNm_GetPduData(uint8 channel, uint8 *data, uint8 *length)
 
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS) ||
         (data == NULL_PTR) || (length == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     LinNm_BuildPdu(channel);
@@ -391,28 +448,24 @@ void LinNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
     uint8 channel = (uint8)(RxPduId % LINNM_NUM_CHANNELS);
     LinNm_ChannelType *nm;
     uint8 i;
-    uint8 copyLen;
-    uint8 pnOffset;
     uint32 pnc = 0UL;
 
     if ((LinNm_Initialized == FALSE) || (PduInfoPtr == NULL_PTR) ||
         (PduInfoPtr->SduDataPtr == NULL_PTR) ||
-        (PduInfoPtr->SduLength < 2U)) {
+        (PduInfoPtr->SduLength < LINNM_NM_PDU_LENGTH)) {
         return;
     }
     nm = &LinNm_Channels[channel];
-    copyLen = (PduInfoPtr->SduLength > LINNM_NM_PDU_LENGTH)
-                  ? LINNM_NM_PDU_LENGTH : (uint8)PduInfoPtr->SduLength;
-    for (i = 0U; i < copyLen; ++i) {
+    for (i = 0U; i < LINNM_NM_PDU_LENGTH; ++i) {
         nm->pdu[i] = PduInfoPtr->SduDataPtr[i];
     }
-    if (PduInfoPtr->SduLength >= LINNM_PN_VECTOR_LENGTH) {
-        pnOffset = (uint8)(PduInfoPtr->SduLength - LINNM_PN_VECTOR_LENGTH);
-        pnc = ((uint32)PduInfoPtr->SduDataPtr[pnOffset] << 24U) |
-              ((uint32)PduInfoPtr->SduDataPtr[pnOffset + 1U] << 16U) |
-              ((uint32)PduInfoPtr->SduDataPtr[pnOffset + 2U] << 8U) |
-              (uint32)PduInfoPtr->SduDataPtr[pnOffset + 3U];
-        nm->pncVector = pnc & nm->pncFilter;
+    pnc = ((uint32)nm->pdu[LINNM_PN_OFFSET] << 24U) |
+          ((uint32)nm->pdu[LINNM_PN_OFFSET + 1U] << 16U) |
+          ((uint32)nm->pdu[LINNM_PN_OFFSET + 2U] << 8U) |
+          (uint32)nm->pdu[LINNM_PN_OFFSET + 3U];
+    nm->pncVector = pnc & nm->pncFilter;
+    if (Pnc_IsInitialized() == TRUE) {
+        (void)Pnc_ParseRxPnValue(channel, nm->pncVector);
     }
     nm->timeoutTimer = 0UL;
     nm->nmPduReceived = TRUE;
@@ -437,6 +490,7 @@ void LinNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
             /* 主节点保持当前状态。 */
         }
     }
+    LinNm_SyncComMode();
 }
 
 void LinNm_TxConfirmation(PduIdType TxPduId)
@@ -454,6 +508,8 @@ void LinNm_TxConfirmation(PduIdType TxPduId)
 uint32 LinNm_GetPncVector(uint8 channel)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0UL;
     }
     return LinNm_Channels[channel].pncVector;
@@ -462,6 +518,8 @@ uint32 LinNm_GetPncVector(uint8 channel)
 Std_ReturnType LinNm_SetPncFilterMask(uint8 channel, uint32 mask)
 {
     if ((LinNm_Initialized == FALSE) || (channel >= LINNM_NUM_CHANNELS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     LinNm_Channels[channel].pncFilter = mask;
@@ -471,6 +529,9 @@ Std_ReturnType LinNm_SetPncFilterMask(uint8 channel, uint32 mask)
 Std_ReturnType LinNm_GetStatistics(LinNm_StatisticsType *stats)
 {
     if ((LinNm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_LINNM, BSW_API_GET_MODE,
+                       (LinNm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                    : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = LinNm_Statistics;

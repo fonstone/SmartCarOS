@@ -13,7 +13,7 @@
 │               LIN: Lin/LinIf/LinSM/LinTp/LinNm/LinTrcv               │
 │               ETH: Eth/EthIf/EthSM/EthTSyn/EthFw/TcpIp/SoAd/SomeIp   │
 │                    LdCom/Dds/DoIP                                    │
-│               NM:  Nm/J1939Nm/OsekNM                                 │
+│               NM:  Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc   │
 ├─────────────────────────────────────────────────────────────────────┤
 │ BSW 诊断栈    Dcm  Dem  FiM  Dlt  J1939Dcm                           │
 │ BSW 存储栈    NvM  MemIf  Fee  Ea  Vbl  Fls  Eep                      │

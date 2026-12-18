@@ -7,6 +7,7 @@
 #include "CanIf.h"
 #include "ComM.h"
 #include "PduR.h"
+#include "Pnc.h"
 #include "Det.h"
 
 typedef struct CanNm_NodeType_tag {
@@ -42,6 +43,7 @@ typedef struct CanNm_ChannelType_tag {
 
 static CanNm_ChannelType CanNm_Channels[CANNM_NUM_CHANNELS];
 static CanNm_StatisticsType CanNm_Statistics;
+static boolean CanNm_ComActive[CANNM_NUM_CHANNELS];
 static boolean CanNm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -80,12 +82,44 @@ static uint32 CanNm_MsToCycles(uint32 ms)
     return (cycles == 0UL) ? 1UL : cycles;
 }
 
+static void CanNm_ComNetworkMode(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_NetworkMode(channel);
+        CanNm_ComActive[channel] = TRUE;
+    }
+}
+
+static void CanNm_ComPrepareBusSleep(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_PrepareBusSleepMode(channel);
+        CanNm_ComActive[channel] = TRUE;
+    }
+}
+
+static void CanNm_ComBusSleep(uint8 channel)
+{
+    if (channel < 2U) {
+        ComM_Nm_BusSleepMode(channel);
+        CanNm_ComActive[channel] = FALSE;
+    }
+}
+
 static void CanNm_BuildPdu(uint8 channel)
 {
     CanNm_ChannelType *nm = &CanNm_Channels[channel];
     uint8 control = 0U;
     uint8 i;
+    uint32 txPnc = nm->pncVector;
 
+    if (Pnc_IsInitialized() == TRUE) {
+        uint32 localPnc = 0UL;
+
+        if (Pnc_CalcTxPnValue(channel, &localPnc) == E_OK) {
+            txPnc |= localPnc;
+        }
+    }
     if (nm->repeatCounter > 0U) {
         control |= CANNM_CTRL_REPEAT_MSG_REQ;
     }
@@ -105,12 +139,10 @@ static void CanNm_BuildPdu(uint8 channel)
     for (i = 0U; i < CANNM_USER_DATA_LENGTH; ++i) {
         nm->pdu[2U + i] = nm->userData[i];
     }
-    nm->pdu[CANNM_PN_OFFSET] = (uint8)(nm->pncVector >> 24U);
-    nm->pdu[CANNM_PN_OFFSET + 1U] =
-        (uint8)((nm->pncVector >> 16U) & 0xFFU);
-    nm->pdu[CANNM_PN_OFFSET + 2U] =
-        (uint8)((nm->pncVector >> 8U) & 0xFFU);
-    nm->pdu[CANNM_PN_OFFSET + 3U] = (uint8)(nm->pncVector & 0xFFU);
+    nm->pdu[CANNM_PN_OFFSET] = (uint8)(txPnc >> 24U);
+    nm->pdu[CANNM_PN_OFFSET + 1U] = (uint8)((txPnc >> 16U) & 0xFFU);
+    nm->pdu[CANNM_PN_OFFSET + 2U] = (uint8)((txPnc >> 8U) & 0xFFU);
+    nm->pdu[CANNM_PN_OFFSET + 3U] = (uint8)(txPnc & 0xFFU);
 }
 
 static void CanNm_SendPdu(uint8 channel)
@@ -176,6 +208,7 @@ static void CanNm_AgeNodes(uint8 channel)
                 --nm->nodes[i].timer;
             }
             if (nm->nodes[i].timer == 0UL) {
+                nm->nodes[i].used = FALSE;
                 nm->nodes[i].online = FALSE;
                 nm->nodes[i].readySleep = FALSE;
             }
@@ -198,7 +231,7 @@ static void CanNm_EnterNormal(uint8 channel, boolean fromWakeup)
     if (fromWakeup == TRUE) {
         nm->wakeUpBit = TRUE;
         ++CanNm_Statistics.Wakeups;
-        ComM_Nm_NetworkMode(channel);
+        CanNm_ComNetworkMode(channel);
     }
 }
 
@@ -208,6 +241,10 @@ void CanNm_Init(void)
     uint8 i;
 
     for (ch = 0U; ch < CANNM_NUM_CHANNELS; ++ch) {
+        if (CanNm_ComActive[ch] == TRUE) {
+            ComM_Nm_BusSleepMode(ch);
+            CanNm_ComActive[ch] = FALSE;
+        }
         CanNm_Channels[ch].state = CANNM_STATE_BUS_SLEEP;
         CanNm_Channels[ch].repeatTimer = 0UL;
         CanNm_Channels[ch].cycleTimer = 0UL;
@@ -317,7 +354,7 @@ void CanNm_MainFunction(void)
                 nm->nmPduReceived = FALSE;
                 CanNm_EnterNormal(ch, fromPassive);
                 if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(ch);
+                    CanNm_ComNetworkMode(ch);
                 }
             } else if (nm->sleepTimer >= readySleepCycles) {
                 nm->state = CANNM_STATE_PREPARE_BUS_SLEEP;
@@ -328,7 +365,7 @@ void CanNm_MainFunction(void)
             break;
 
         case CANNM_STATE_PREPARE_BUS_SLEEP:
-            ComM_Nm_PrepareBusSleepMode(ch);
+            CanNm_ComPrepareBusSleep(ch);
             nm->state = CANNM_STATE_READY_BUS_SLEEP;
             nm->sleepTimer = 0UL;
             break;
@@ -343,18 +380,27 @@ void CanNm_MainFunction(void)
                 nm->nmPduReceived = FALSE;
                 CanNm_EnterNormal(ch, fromPassive);
                 if (fromPassive == FALSE) {
-                    ComM_Nm_NetworkMode(ch);
+                    CanNm_ComNetworkMode(ch);
                 }
             } else {
                 ++nm->sleepTimer;
                 if (nm->sleepTimer >= readySleepCycles) {
+                    uint8 i;
+
                     nm->state = CANNM_STATE_BUS_SLEEP;
                     nm->passiveWakeup = FALSE;
                     nm->wakeUpBit = FALSE;
                     nm->pncVector = 0UL;
                     nm->nmPduReceived = FALSE;
+                    nm->allNodesReady = FALSE;
+                    for (i = 0U; i < CANNM_MAX_NODES; ++i) {
+                        nm->nodes[i].used = FALSE;
+                        nm->nodes[i].online = FALSE;
+                        nm->nodes[i].readySleep = FALSE;
+                        nm->nodes[i].timer = 0UL;
+                    }
                     ++CanNm_Statistics.Sleeps;
-                    ComM_Nm_BusSleepMode(ch);
+                    CanNm_ComBusSleep(ch);
                 }
             }
             break;
@@ -389,15 +435,21 @@ Std_ReturnType CanNm_NetworkRelease(uint8 channel)
 Std_ReturnType CanNm_PassiveStartUp(uint8 channel)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-    CanNm_Channels[channel].passiveWakeup = TRUE;
+    if (CanNm_Channels[channel].state != CANNM_STATE_NORMAL) {
+        CanNm_Channels[channel].passiveWakeup = TRUE;
+    }
     return E_OK;
 }
 
 uint8 CanNm_GetState(uint8 channel)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return CANNM_STATE_BUS_SLEEP;
     }
     return CanNm_Channels[channel].state;
@@ -406,6 +458,8 @@ uint8 CanNm_GetState(uint8 channel)
 Std_ReturnType CanNm_SetNodeId(uint8 channel, uint8 NodeId)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     CanNm_Channels[channel].nodeId = NodeId;
@@ -415,6 +469,8 @@ Std_ReturnType CanNm_SetNodeId(uint8 channel, uint8 NodeId)
 uint8 CanNm_GetNodeId(uint8 channel)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0U;
     }
     return CanNm_Channels[channel].nodeId;
@@ -426,6 +482,8 @@ Std_ReturnType CanNm_GetPduData(uint8 channel, uint8 *data, uint8 *length)
 
     if ((CanNm_Initialized == FALSE) || (channel >= CANNM_NUM_CHANNELS) ||
         (data == NULL_PTR) || (length == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     CanNm_BuildPdu(channel);
@@ -442,6 +500,8 @@ Std_ReturnType CanNm_SetUserData(uint8 channel, const uint8 *data, uint8 length)
 
     if ((CanNm_Initialized == FALSE) || (channel >= CANNM_NUM_CHANNELS) ||
         (data == NULL_PTR) || (length > CANNM_USER_DATA_LENGTH)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     for (i = 0U; i < length; ++i) {
@@ -476,6 +536,9 @@ void CanNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
                      ((uint32)nm->pdu[CANNM_PN_OFFSET + 2U] << 8U) |
                      (uint32)nm->pdu[CANNM_PN_OFFSET + 3U];
         nm->pncVector = pnc & nm->pncFilter;
+        if (Pnc_IsInitialized() == TRUE) {
+            (void)Pnc_ParseRxPnValue(channel, nm->pncVector);
+        }
     }
 
     for (i = 0U; i < CANNM_MAX_NODES; ++i) {
@@ -511,6 +574,8 @@ void CanNm_TxConfirmation(PduIdType TxPduId)
 uint32 CanNm_GetPncVector(uint8 channel)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return 0UL;
     }
     return CanNm_Channels[channel].pncVector;
@@ -519,6 +584,8 @@ uint32 CanNm_GetPncVector(uint8 channel)
 Std_ReturnType CanNm_SetPncFilterMask(uint8 channel, uint32 mask)
 {
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
     CanNm_Channels[channel].pncFilter = mask;
@@ -530,6 +597,8 @@ boolean CanNm_IsNodeOnline(uint8 channel, uint8 NodeId)
     uint8 i;
 
     if ((channel >= CANNM_NUM_CHANNELS) || (CanNm_Initialized == FALSE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_ID);
         return FALSE;
     }
     for (i = 0U; i < CANNM_MAX_NODES; ++i) {
@@ -545,6 +614,9 @@ boolean CanNm_IsNodeOnline(uint8 channel, uint8 NodeId)
 Std_ReturnType CanNm_GetStatistics(CanNm_StatisticsType *stats)
 {
     if ((CanNm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       (CanNm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                    : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = CanNm_Statistics;

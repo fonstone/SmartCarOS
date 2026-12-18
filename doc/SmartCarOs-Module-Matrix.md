@@ -153,8 +153,8 @@
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（82 文件 0 失败） |
-| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c`、`test_nm_stack.c` | WSL Linux gcc 运行 51 项全通过（ASan/UBSan 通过） |
+| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c`、`test_nm_stack.c` | WSL Linux gcc 运行 52 项全通过（ASan/UBSan 通过） |
 | 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（418 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
-| 网络管理验收 | 统一五态状态机、PN/PNC、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 8 项用例全通过） |
+| 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

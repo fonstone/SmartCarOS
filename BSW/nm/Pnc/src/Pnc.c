@@ -56,19 +56,34 @@ Std_ReturnType Pnc_Init(void)
     uint16 i;
 
     for (i = 0U; i < PNC_MAX_NUM; ++i) {
+        boolean hadRequest =
+            ((Pnc_Controls[i].LocalRequest == TRUE) ||
+             (Pnc_Controls[i].RemoteRequest == TRUE) ||
+             (Pnc_Controls[i].State != PNC_STATE_INACTIVE)) ? TRUE : FALSE;
+        uint8 existingMask = 0U;
+        uint8 defaultMask = (uint8)(1U << (uint8)(i % PNC_CHANNEL_NUM));
+
+        if ((hadRequest == TRUE) && (i < (uint16)COMM_NUM_PNCS)) {
+            (void)ComM_ReleasePNC((uint8)i);
+        }
         Pnc_Controls[i].Valid = TRUE;
         Pnc_Controls[i].State = PNC_STATE_INACTIVE;
         Pnc_Controls[i].LocalRequest = FALSE;
         Pnc_Controls[i].RemoteRequest = FALSE;
         Pnc_Controls[i].PrepareTimer = 0U;
         Pnc_Controls[i].RemoteTimer = 0U;
-        Pnc_Controls[i].ChannelMask =
-            (uint8)(1U << (uint8)(i % PNC_CHANNEL_NUM));
+        if ((i < (uint16)COMM_NUM_PNCS) &&
+            (ComM_GetPncChannelMask((uint8)i, &existingMask) == E_OK) &&
+            ((existingMask & 0x0FU) != 0U)) {
+            Pnc_Controls[i].ChannelMask = (uint8)(existingMask & 0x0FU);
+        } else {
+            Pnc_Controls[i].ChannelMask = defaultMask;
+            if (i < (uint16)COMM_NUM_PNCS) {
+                (void)ComM_SetPncChannelMapping((uint8)i, defaultMask);
+            }
+        }
         Pnc_Controls[i].BitPos = (uint8)i;
         Pnc_Controls[i].ActiveCycles = 0UL;
-        (void)ComM_SetPncChannelMapping((uint8)i,
-                                        Pnc_Controls[i].ChannelMask);
-        (void)ComM_ReleasePNC((uint8)i);
     }
     Pnc_Statistics.RequestCount = 0UL;
     Pnc_Statistics.ReleaseCount = 0UL;
@@ -80,6 +95,11 @@ Std_ReturnType Pnc_Init(void)
     Pnc_RemoteTimeoutCycles = PNC_REMOTE_TIMEOUT_CYCLES;
     Pnc_Initialized = TRUE;
     return E_OK;
+}
+
+boolean Pnc_IsInitialized(void)
+{
+    return Pnc_Initialized;
 }
 
 Std_ReturnType Pnc_Request(uint16 pncId)
@@ -194,18 +214,18 @@ void Pnc_MainFunction(void)
 Std_ReturnType Pnc_SetChannelMapping(uint16 pncId, uint8 channelMask,
                                      uint8 bitPos)
 {
-    uint8 masked = (uint8)(channelMask & 0x0FU);
-
     if ((Pnc_Initialized == FALSE) || (pncId >= PNC_MAX_NUM) ||
-        (masked == 0U) ||
+        ((channelMask & 0xF0U) != 0U) || ((channelMask & 0x0FU) == 0U) ||
         (bitPos >= (uint8)(PNC_PN_VECTOR_BYTES * 8U))) {
-        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_SET_MODE,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
-    Pnc_Controls[pncId].ChannelMask = masked;
+    Pnc_Controls[pncId].ChannelMask = channelMask;
     Pnc_Controls[pncId].BitPos = bitPos;
     if (pncId < (uint16)COMM_NUM_PNCS) {
-        (void)ComM_SetPncChannelMapping((uint8)pncId, masked);
+        (void)ComM_SetPncChannelMapping((uint8)pncId, channelMask);
     }
     return E_OK;
 }
@@ -215,6 +235,9 @@ Std_ReturnType Pnc_GetMappedChannels(uint16 pncId, uint8 *channelMask,
 {
     if ((Pnc_Initialized == FALSE) || (pncId >= PNC_MAX_NUM) ||
         (channelMask == NULL_PTR) || (bitPos == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_GET_MODE,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *channelMask = Pnc_Controls[pncId].ChannelMask;
@@ -226,8 +249,17 @@ void Pnc_CalcTxPnVector(uint8 ChannelIdx, uint8 *pPnVector)
 {
     uint16 i;
 
-    if ((Pnc_Initialized == FALSE) || (pPnVector == NULL_PTR) ||
-        (ChannelIdx >= PNC_CHANNEL_NUM)) {
+    if ((pPnVector == NULL_PTR) || (ChannelIdx >= PNC_CHANNEL_NUM)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_POINTER);
+        return;
+    }
+    if (Pnc_Initialized == FALSE) {
+        for (i = 0U; i < (uint16)PNC_PN_VECTOR_BYTES; ++i) {
+            pPnVector[i] = 0U;
+        }
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
         return;
     }
     for (i = 0U; i < (uint16)PNC_PN_VECTOR_BYTES; ++i) {
@@ -282,9 +314,49 @@ Std_ReturnType Pnc_ParseRxPnVector(uint8 ChannelIdx, const uint8 *pPnVector)
     return E_OK;
 }
 
+Std_ReturnType Pnc_CalcTxPnValue(uint8 ChannelIdx, uint32 *pPnValue)
+{
+    uint8 vector[PNC_PN_VECTOR_BYTES];
+    uint32 value = 0UL;
+    uint8 i;
+
+    if (pPnValue == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *pPnValue = 0UL;
+    if ((Pnc_Initialized == FALSE) || (ChannelIdx >= PNC_CHANNEL_NUM)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_TRANSMIT,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    Pnc_CalcTxPnVector(ChannelIdx, vector);
+    for (i = 0U; i < PNC_PN_VECTOR_BYTES; ++i) {
+        value |= ((uint32)vector[i] << (8U * i));
+    }
+    *pPnValue = value;
+    return E_OK;
+}
+
+Std_ReturnType Pnc_ParseRxPnValue(uint8 ChannelIdx, uint32 pnValue)
+{
+    uint8 vector[PNC_PN_VECTOR_BYTES];
+    uint8 i;
+
+    for (i = 0U; i < PNC_PN_VECTOR_BYTES; ++i) {
+        vector[i] = (uint8)((pnValue >> (8U * i)) & 0xFFU);
+    }
+    return Pnc_ParseRxPnVector(ChannelIdx, vector);
+}
+
 Std_ReturnType Pnc_SetPrepareSleepTime(uint16 cycles)
 {
     if ((Pnc_Initialized == FALSE) || (cycles == 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_SET_MODE,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     Pnc_PrepareSleepCycles = cycles;
@@ -294,6 +366,9 @@ Std_ReturnType Pnc_SetPrepareSleepTime(uint16 cycles)
 Std_ReturnType Pnc_SetRemoteTimeout(uint16 cycles)
 {
     if ((Pnc_Initialized == FALSE) || (cycles == 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_SET_MODE,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     Pnc_RemoteTimeoutCycles = cycles;
@@ -303,6 +378,9 @@ Std_ReturnType Pnc_SetRemoteTimeout(uint16 cycles)
 Std_ReturnType Pnc_GetStatistics(Pnc_StatisticsType *stats)
 {
     if ((Pnc_Initialized == FALSE) || (stats == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PNC, BSW_API_GET_MODE,
+                       (Pnc_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                  : BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *stats = Pnc_Statistics;

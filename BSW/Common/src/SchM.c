@@ -34,6 +34,7 @@
 #include "Dds.h"
 #include "DoIP.h"
 #include "UdpNm.h"
+#include "Pnc.h"
 #include "J1939Nm.h"
 #include "J1939Rm.h"
 #include "J1939Tp.h"
@@ -145,6 +146,7 @@ void SchM_MainFunction(void)
     /* 网络管理与 J1939。 */
     Nm_MainFunction();
     UdpNm_MainFunction();
+    Pnc_MainFunction();
     J1939Nm_MainFunction();
     J1939Rm_MainFunction();
     OsekNM_MainFunction();
