@@ -29,7 +29,7 @@ SmartCarOs
 ├── BSW/can                  Can/CanIf/CanSM/CanTp/CanTrcv/CanNm/CanTSyn/J1939Tp/HsTp
 ├── BSW/lin                  Lin/LinIf/LinSM/LinTp/LinTrcv/LinNm
 ├── BSW/eth                  Eth/EthIf/EthSM/EthTSyn/EthFw/TcpIp/SoAd/SomeIp/LdCom/Dds/DoIP
-├── BSW/nm                   Nm/J1939Nm/OsekNM
+├── BSW/nm                   Nm/UdpNm/J1939Nm/J1939Rm/OsekNM/SomeIpNm/Pnc
 ├── BSW/diag                 Dcm/Dem/FiM/Dlt/J1939Dcm
 ├── BSW/nvm                  NvM/MemIf/Fee/Ea/Vbl/Fls/Eep
 ├── BSW/crypto               CryIf/Csm/KeyM/SecOC/Fvm/IdsM/E2E/Crypto
@@ -85,13 +85,14 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 81 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| 语法扫描 | `tools/check_syntax.ps1`：81 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：415 文件，0 违规 |
+| BSW 全量编译+链接 | 83 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：82 文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：418 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 43 项全通过（含 ASan/UBSan） |
-| 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/Nm/CanTp |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 51 项全通过（含 ASan/UBSan） |
+| 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
+| 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
 
 ## 6. 已知缺口（诚实登记）
 
@@ -107,3 +108,5 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
   IPv6 与 DoIP TLS 为编译期可裁剪项，默认关闭；DoIP TLS 当前为门控占位，未实现真实 TLS 握手。
 - BSW：TcpIp 每个监听套接字保留单活动连接；DDS 提供 QoS/实体与 RTPS 序列化骨架，
   SOME/IP 暂无 TP 分片；量产需按项目进一步扩展。
+- BSW：网络管理通道数、周期与节点表为静态配置（见 `Bsw_Config.h` 与各模块头文件宏），
+  量产需按 ECU 调整；J1939/OSEK/LIN 发送需接入目标板弱 HAL 或总线接口实现。

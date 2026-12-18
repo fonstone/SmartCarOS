@@ -31,7 +31,7 @@ typedef uint8 ComM_InhibitionStatusType;
 #define COMM_INHIBITION_REQUEST     ((ComM_InhibitionStatusType)0x01U)
 
 #define COMM_NUM_CHANNELS           ((uint8)4U)
-#define COMM_NUM_PNCS               ((uint8)8U)
+#define COMM_NUM_PNCS               ((uint8)16U)
 #define COMM_MAX_REQUESTERS         ((uint8)8U)
 
 /** @brief 初始化。 */

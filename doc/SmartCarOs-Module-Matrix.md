@@ -96,11 +96,14 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| Nm | `BSW/nm/Nm` | 已实现 |
-| UdpNm | `BSW/nm/UdpNm` | 已实现 |
-| J1939Nm | `BSW/nm/J1939Nm` | 已实现 |
-| J1939Rm | `BSW/nm/J1939Rm` | 已实现 |
-| OsekNM | `BSW/nm/OsekNM` | 已实现 |
+| Nm | `BSW/nm/Nm` | 已实现（五态状态机、重复报文/超时、节点监控、PN 向量） |
+| CanNm | `BSW/can/CanNm` | 已实现（8 字节标准 PDU、重复报文、节点 ReadySleep 快速休眠、PN） |
+| UdpNm | `BSW/nm/UdpNm` | 已实现（10 字节标准 PDU、PNC 过滤/超时、ComM PNC、SOME/IP-SD 联动） |
+| LinNm | `BSW/lin/LinNm` | 已实现（主/从角色、控制字节、被动唤醒与 ComM 通知） |
+| J1939Nm | `BSW/nm/J1939Nm` | 已实现（NAME 仲裁/地址声明、Cannot Claim 换址、命令休眠、节点监控） |
+| J1939Rm | `BSW/nm/J1939Rm` | 已实现（优先级调度、带宽预算、取消、抢占统计） |
+| OsekNM | `BSW/nm/OsekNM` | 已实现（直接/环模式、令牌传递与丢失恢复、统计） |
+| Pnc | `BSW/nm/Pnc` | 已实现（三态状态机、PN 向量计算/解析、跨通道网关映射） |
 
 ## N. 诊断栈
 
@@ -149,8 +152,9 @@
 | 项 | 证据 | 状态 |
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
-| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（80 文件 0 失败） |
-| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c` | WSL Linux gcc 运行 43 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（415 文件 0 违规） |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（82 文件 0 失败） |
+| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c`、`test_nm_stack.c` | WSL Linux gcc 运行 51 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（418 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
+| 网络管理验收 | 统一五态状态机、PN/PNC、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 8 项用例全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

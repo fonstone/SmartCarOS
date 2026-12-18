@@ -1,23 +1,28 @@
 /**
  * @file    OsekNM.c
- * @brief   OsekNM 实现：环报文 + NM 状态机。
+ * @brief   OsekNM 实现：直接/环模式状态机 + 环令牌传递与丢失恢复 + OSEK PDU。
  */
 
 #include "OsekNM.h"
 #include "CanIf.h"
+#include "ComM.h"
 #include "Det.h"
-
-#define OSEKNM_REPEAT_MESSAGE_TIME  ((uint16)50U)    /* 500ms / 10ms */
-#define OSEKNM_TIMEOUT_TIME         ((uint16)200U)   /* 2000ms */
-#define OSEKNM_WAIT_BUS_SLEEP_TIME  ((uint16)150U)   /* 1500ms */
 
 typedef struct OsekNM_ChannelType_tag {
     OsekNM_StateType state;
+    OsekNM_ModeType  mode;
     uint16           repeatTimer;
+    uint16           cycleTimer;
     uint16           timeoutTimer;
     uint16           sleepTimer;
+    uint16           tokenTimer;
     boolean          networkRequested;
+    boolean          passiveWakeup;
     boolean          ringMessage;
+    boolean          tokenHeld;
+    uint8            repeatCounter;
+    uint8            nodeId;
+    uint8            predecessorId;
     uint8            pdu[OSEKNM_FRAME_LENGTH];
 } OsekNM_ChannelType;
 
@@ -25,34 +30,68 @@ typedef struct OsekNM_ChannelType_tag {
 #include "Lib_MemMap.h"
 
 static OsekNM_ChannelType OsekNM_Channels[OSEKNM_NUM_CHANNELS];
+static OsekNM_StatisticsType OsekNM_Statistics;
 static boolean OsekNM_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
+#if defined(__GNUC__)
+#define OSEKNM_WEAK     __attribute__((weak))
+#else
+#define OSEKNM_WEAK
+#endif
+
 #define LIB_START_SEC_CODE
 #include "Lib_MemMap.h"
 
-/**
- * @brief  发送一帧 NM 环报文。
- */
+OSEKNM_WEAK Std_ReturnType OsekNM_Hal_Transmit(uint8 channel,
+                                               const uint8 *data,
+                                               uint16 length)
+{
+    (void)channel;
+    (void)data;
+    (void)length;
+    return E_OK;
+}
+
+static void OsekNM_BuildPdu(uint8 channel)
+{
+    OsekNM_ChannelType *nm = &OsekNM_Channels[channel];
+    uint8 i;
+
+    nm->pdu[0] = nm->nodeId;
+    nm->pdu[1] = (nm->networkRequested == TRUE) ? (uint8)0x01U : (uint8)0x00U;
+    for (i = 2U; i < OSEKNM_FRAME_LENGTH; ++i) {
+        nm->pdu[i] = 0U;
+    }
+}
+
 static void OsekNM_SendRing(uint8 channel)
 {
     OsekNM_ChannelType *nm = &OsekNM_Channels[channel];
     PduInfoType info;
     PduIdType pduId = (PduIdType)(OSEKNM_NM_PDU_BASE + (PduIdType)channel);
-    uint8 i;
+    Std_ReturnType ret;
 
-    nm->pdu[0] = (uint8)(OSEKNM_NODE_ID_BASE + channel);
-    nm->pdu[1] = (nm->networkRequested == TRUE) ? (uint8)0x01U : (uint8)0x00U;
-    for (i = 2U; i < OSEKNM_FRAME_LENGTH; ++i) {
-        nm->pdu[i] = 0U;
-    }
-
+    OsekNM_BuildPdu(channel);
     info.SduDataPtr = nm->pdu;
     info.SduMetaDataPtr = NULL_PTR;
     info.SduLength = (PduLengthType)OSEKNM_FRAME_LENGTH;
-    (void)CanIf_Transmit(pduId, &info);
+    ret = E_NOT_OK;
+    if (CanIf_IsInitialized() == TRUE) {
+        ret = CanIf_Transmit(pduId, &info);
+    }
+    if (ret != E_OK) {
+        ret = OsekNM_Hal_Transmit(channel, nm->pdu, OSEKNM_FRAME_LENGTH);
+    }
+    if (ret == E_OK) {
+        ++OsekNM_Statistics.TxFrames;
+    }
+    if (nm->mode == OSEKNM_MODE_RING) {
+        nm->tokenHeld = FALSE;
+        nm->tokenTimer = 0U;
+    }
 }
 
 void OsekNM_Init(void)
@@ -62,15 +101,30 @@ void OsekNM_Init(void)
 
     for (ch = 0U; ch < OSEKNM_NUM_CHANNELS; ++ch) {
         OsekNM_Channels[ch].state = OSEKNM_STATE_BUS_SLEEP;
+        OsekNM_Channels[ch].mode = OSEKNM_MODE_RING;
         OsekNM_Channels[ch].repeatTimer = 0U;
+        OsekNM_Channels[ch].cycleTimer = 0U;
         OsekNM_Channels[ch].timeoutTimer = 0U;
         OsekNM_Channels[ch].sleepTimer = 0U;
+        OsekNM_Channels[ch].tokenTimer = 0U;
         OsekNM_Channels[ch].networkRequested = FALSE;
+        OsekNM_Channels[ch].passiveWakeup = FALSE;
         OsekNM_Channels[ch].ringMessage = FALSE;
+        OsekNM_Channels[ch].tokenHeld = FALSE;
+        OsekNM_Channels[ch].repeatCounter = 0U;
+        OsekNM_Channels[ch].nodeId = (uint8)(OSEKNM_NODE_ID_BASE + ch);
+        OsekNM_Channels[ch].predecessorId =
+            (uint8)(OSEKNM_NODE_ID_BASE + ((ch == 0U) ? 0xFFU : (ch - 1U)));
         for (i = 0U; i < OSEKNM_FRAME_LENGTH; ++i) {
             OsekNM_Channels[ch].pdu[i] = 0U;
         }
+        OsekNM_BuildPdu(ch);
     }
+    OsekNM_Statistics.TxFrames = 0UL;
+    OsekNM_Statistics.RxFrames = 0UL;
+    OsekNM_Statistics.TokenLostRecovered = 0UL;
+    OsekNM_Statistics.Wakeups = 0UL;
+    OsekNM_Statistics.Sleeps = 0UL;
     OsekNM_Initialized = TRUE;
 }
 
@@ -81,7 +135,6 @@ void OsekNM_MainFunction(void)
     if (OsekNM_Initialized == FALSE) {
         return;
     }
-
     for (ch = 0U; ch < OSEKNM_NUM_CHANNELS; ++ch) {
         OsekNM_ChannelType *nm = &OsekNM_Channels[ch];
 
@@ -92,36 +145,81 @@ void OsekNM_MainFunction(void)
 
         case OSEKNM_STATE_BUS_SLEEP:
             if ((nm->networkRequested == TRUE) ||
-                (nm->ringMessage == TRUE)) {
+                (nm->ringMessage == TRUE) ||
+                (nm->passiveWakeup == TRUE)) {
                 nm->state = OSEKNM_STATE_NORMAL;
                 nm->repeatTimer = 0U;
+                nm->cycleTimer = 0U;
                 nm->timeoutTimer = 0U;
+                nm->tokenTimer = 0U;
+                nm->repeatCounter = 3U;
+                nm->passiveWakeup = FALSE;
+                nm->tokenHeld =
+                    (nm->mode == OSEKNM_MODE_DIRECT) ? TRUE : FALSE;
+                ++OsekNM_Statistics.Wakeups;
+                ComM_Nm_NetworkMode(ch);
             }
             break;
 
         case OSEKNM_STATE_NORMAL:
-            if (++nm->repeatTimer >= OSEKNM_REPEAT_MESSAGE_TIME) {
-                nm->repeatTimer = 0U;
-                OsekNM_SendRing(ch);
-            }
             if ((nm->networkRequested == TRUE) ||
                 (nm->ringMessage == TRUE)) {
                 nm->timeoutTimer = 0U;
-            } else if (++nm->timeoutTimer >= OSEKNM_TIMEOUT_TIME) {
+            } else if (++nm->timeoutTimer >= OSEKNM_TIMEOUT_CYCLES) {
                 nm->state = OSEKNM_STATE_READY_SLEEP;
                 nm->sleepTimer = 0U;
+                ComM_Nm_PrepareBusSleepMode(ch);
+                break;
             } else {
                 /* 保持 NORMAL。 */
+            }
+            if (nm->mode == OSEKNM_MODE_RING) {
+                if (nm->tokenHeld == FALSE) {
+                    ++nm->tokenTimer;
+                    if (nm->tokenTimer >= OSEKNM_TOKEN_TIMEOUT_CYCLES) {
+                        nm->tokenHeld = TRUE;
+                        nm->tokenTimer = 0U;
+                        ++OsekNM_Statistics.TokenLostRecovered;
+                    }
+                } else {
+                    /* 持有令牌，按重复/周期节奏发送。 */
+                }
+            } else {
+                nm->tokenHeld = TRUE;
+            }
+            if (nm->tokenHeld == TRUE) {
+                if (nm->repeatCounter > 0U) {
+                    ++nm->repeatTimer;
+                    if (nm->repeatTimer >= OSEKNM_REPEAT_CYCLES) {
+                        nm->repeatTimer = 0U;
+                        OsekNM_SendRing(ch);
+                        --nm->repeatCounter;
+                    }
+                } else {
+                    ++nm->cycleTimer;
+                    if (nm->cycleTimer >= OSEKNM_CYCLE_CYCLES) {
+                        nm->cycleTimer = 0U;
+                        OsekNM_SendRing(ch);
+                    }
+                }
             }
             break;
 
         case OSEKNM_STATE_READY_SLEEP:
             if ((nm->networkRequested == TRUE) ||
-                (nm->ringMessage == TRUE)) {
+                (nm->ringMessage == TRUE) ||
+                (nm->passiveWakeup == TRUE)) {
                 nm->state = OSEKNM_STATE_NORMAL;
                 nm->repeatTimer = 0U;
+                nm->cycleTimer = 0U;
                 nm->timeoutTimer = 0U;
-            } else if (++nm->sleepTimer >= OSEKNM_WAIT_BUS_SLEEP_TIME) {
+                nm->tokenTimer = 0U;
+                nm->repeatCounter = 3U;
+                nm->passiveWakeup = FALSE;
+                nm->tokenHeld =
+                    (nm->mode == OSEKNM_MODE_DIRECT) ? TRUE : FALSE;
+                ComM_Nm_NetworkMode(ch);
+            } else if (++nm->sleepTimer >= OSEKNM_WAIT_SLEEP_CYCLES) {
                 nm->state = OSEKNM_STATE_PREPARE_BUS_SLEEP;
             } else {
                 /* 保持 READY_SLEEP。 */
@@ -131,16 +229,20 @@ void OsekNM_MainFunction(void)
         case OSEKNM_STATE_PREPARE_BUS_SLEEP:
             nm->state = OSEKNM_STATE_BUS_SLEEP;
             nm->repeatTimer = 0U;
+            nm->cycleTimer = 0U;
             nm->timeoutTimer = 0U;
+            nm->sleepTimer = 0U;
             nm->ringMessage = FALSE;
+            nm->tokenHeld = FALSE;
+            nm->tokenTimer = 0U;
+            ++OsekNM_Statistics.Sleeps;
+            ComM_Nm_BusSleepMode(ch);
             break;
 
         default:
             nm->state = OSEKNM_STATE_OFF;
             break;
         }
-
-        /* 环报文只在本周期有效，处理完即清除。 */
         nm->ringMessage = FALSE;
     }
 }
@@ -153,7 +255,6 @@ Std_ReturnType OsekNM_NetworkRequest(uint8 channel)
                        BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-
     OsekNM_Channels[channel].networkRequested = TRUE;
     return E_OK;
 }
@@ -166,8 +267,17 @@ Std_ReturnType OsekNM_NetworkRelease(uint8 channel)
                        BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
-
     OsekNM_Channels[channel].networkRequested = FALSE;
+    return E_OK;
+}
+
+Std_ReturnType OsekNM_PassiveStartUp(uint8 channel)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS)) {
+        return E_NOT_OK;
+    }
+    OsekNM_Channels[channel].passiveWakeup = TRUE;
     return E_OK;
 }
 
@@ -178,6 +288,61 @@ uint8 OsekNM_GetState(uint8 channel)
         return OSEKNM_STATE_OFF;
     }
     return OsekNM_Channels[channel].state;
+}
+
+Std_ReturnType OsekNM_SetMode(uint8 channel, OsekNM_ModeType mode)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS) || (mode > OSEKNM_MODE_RING)) {
+        return E_NOT_OK;
+    }
+    OsekNM_Channels[channel].mode = mode;
+    OsekNM_Channels[channel].tokenHeld =
+        (mode == OSEKNM_MODE_DIRECT) ? TRUE : FALSE;
+    OsekNM_Channels[channel].tokenTimer = 0U;
+    return E_OK;
+}
+
+OsekNM_ModeType OsekNM_GetMode(uint8 channel)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS)) {
+        return OSEKNM_MODE_DIRECT;
+    }
+    return OsekNM_Channels[channel].mode;
+}
+
+Std_ReturnType OsekNM_SetRingConfig(uint8 channel, uint8 nodeId,
+                                    uint8 predecessorId)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS)) {
+        return E_NOT_OK;
+    }
+    OsekNM_Channels[channel].nodeId = nodeId;
+    OsekNM_Channels[channel].predecessorId = predecessorId;
+    OsekNM_Channels[channel].tokenTimer = 0U;
+    OsekNM_BuildPdu(channel);
+    return E_OK;
+}
+
+Std_ReturnType OsekNM_SetNodeId(uint8 channel, uint8 nodeId)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS)) {
+        return E_NOT_OK;
+    }
+    OsekNM_Channels[channel].nodeId = nodeId;
+    return E_OK;
+}
+
+uint8 OsekNM_GetNodeId(uint8 channel)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS)) {
+        return 0U;
+    }
+    return OsekNM_Channels[channel].nodeId;
 }
 
 void OsekNM_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
@@ -191,21 +356,60 @@ void OsekNM_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
         (PduInfoPtr->SduLength == 0U)) {
         return;
     }
-
     nm = &OsekNM_Channels[channel];
     for (i = 0U; (i < PduInfoPtr->SduLength) &&
                  (i < OSEKNM_FRAME_LENGTH); ++i) {
         nm->pdu[i] = PduInfoPtr->SduDataPtr[i];
     }
-
-    /* 收到环报文：刷新活动计时。 */
     nm->ringMessage = TRUE;
     nm->timeoutTimer = 0U;
+    ++OsekNM_Statistics.RxFrames;
+
     if ((nm->state == OSEKNM_STATE_BUS_SLEEP) ||
         (nm->state == OSEKNM_STATE_OFF)) {
         nm->state = OSEKNM_STATE_NORMAL;
         nm->repeatTimer = 0U;
+        nm->cycleTimer = 0U;
+        nm->repeatCounter = 3U;
+        ++OsekNM_Statistics.Wakeups;
+        ComM_Nm_NetworkMode(channel);
     }
+    if ((nm->mode == OSEKNM_MODE_RING) &&
+        (nm->pdu[0] == nm->predecessorId)) {
+        nm->tokenHeld = TRUE;
+        nm->tokenTimer = 0U;
+    }
+}
+
+void OsekNM_TxConfirmation(PduIdType TxPduId)
+{
+    (void)TxPduId;
+}
+
+Std_ReturnType OsekNM_GetPduData(uint8 channel, uint8 *data, uint8 *length)
+{
+    uint8 i;
+
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS) || (data == NULL_PTR) ||
+        (length == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    OsekNM_BuildPdu(channel);
+    for (i = 0U; i < OSEKNM_FRAME_LENGTH; ++i) {
+        data[i] = OsekNM_Channels[channel].pdu[i];
+    }
+    *length = OSEKNM_FRAME_LENGTH;
+    return E_OK;
+}
+
+Std_ReturnType OsekNM_GetStatistics(OsekNM_StatisticsType *stats)
+{
+    if ((OsekNM_Initialized == FALSE) || (stats == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    *stats = OsekNM_Statistics;
+    return E_OK;
 }
 
 void OsekNM_GetVersionInfo(Std_VersionInfoType *versioninfo)

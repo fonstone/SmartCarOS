@@ -1,6 +1,6 @@
 /**
  * @file    J1939Rm.c
- * @brief   J1939 请求管理实现。
+ * @brief   J1939Rm 实现：优先级调度 + 带宽预算 + 取消/抢占统计。
  */
 
 #include "J1939Rm.h"
@@ -19,6 +19,8 @@ typedef struct J1939Rm_RequestType_tag {
 #include "Lib_MemMap.h"
 
 static J1939Rm_RequestType J1939Rm_Queue[J1939RM_QUEUE_SIZE];
+static J1939Rm_StatisticsType J1939Rm_Statistics;
+static uint8 J1939Rm_BandwidthLimit;
 static boolean J1939Rm_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
@@ -29,6 +31,9 @@ static boolean J1939Rm_Initialized;
 #else
 #define J1939RM_WEAK
 #endif
+
+#define LIB_START_SEC_CODE
+#include "Lib_MemMap.h"
 
 J1939RM_WEAK Std_ReturnType J1939Rm_Hal_Transmit(uint32 pgn, uint8 priority,
                                                  uint8 destination,
@@ -53,29 +58,52 @@ void J1939Rm_Init(void)
         J1939Rm_Queue[i].length = 0U;
         J1939Rm_Queue[i].status = J1939RM_STATUS_FREE;
     }
+    J1939Rm_Statistics.SentFrames = 0UL;
+    J1939Rm_Statistics.SentBytes = 0UL;
+    J1939Rm_Statistics.FailedFrames = 0UL;
+    J1939Rm_Statistics.Cancelled = 0UL;
+    J1939Rm_Statistics.Preemptions = 0UL;
+    J1939Rm_BandwidthLimit = J1939RM_DEFAULT_BANDWIDTH;
     J1939Rm_Initialized = TRUE;
 }
 
 void J1939Rm_MainFunction(void)
 {
-    uint8 i;
+    uint8 sent = 0U;
 
     if (J1939Rm_Initialized == FALSE) {
         return;
     }
+    while (sent < J1939Rm_BandwidthLimit) {
+        uint8 i;
+        uint8 best = J1939RM_QUEUE_SIZE;
 
-    for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
-        if (J1939Rm_Queue[i].status == J1939RM_STATUS_PENDING) {
-            if (J1939Rm_Hal_Transmit(J1939Rm_Queue[i].pgn,
-                                     J1939Rm_Queue[i].priority,
-                                     J1939Rm_Queue[i].destination,
-                                     J1939Rm_Queue[i].data,
-                                     J1939Rm_Queue[i].length) == E_OK) {
-                J1939Rm_Queue[i].status = J1939RM_STATUS_SENT;
-            } else {
-                J1939Rm_Queue[i].status = J1939RM_STATUS_FAILED;
+        for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+            if (J1939Rm_Queue[i].status != J1939RM_STATUS_PENDING) {
+                continue;
+            }
+            if ((best == J1939RM_QUEUE_SIZE) ||
+                (J1939Rm_Queue[i].priority <
+                 J1939Rm_Queue[best].priority)) {
+                best = i;
             }
         }
+        if (best >= J1939RM_QUEUE_SIZE) {
+            break;
+        }
+        if (J1939Rm_Hal_Transmit(J1939Rm_Queue[best].pgn,
+                                 J1939Rm_Queue[best].priority,
+                                 J1939Rm_Queue[best].destination,
+                                 J1939Rm_Queue[best].data,
+                                 J1939Rm_Queue[best].length) == E_OK) {
+            J1939Rm_Queue[best].status = J1939RM_STATUS_SENT;
+            ++J1939Rm_Statistics.SentFrames;
+            J1939Rm_Statistics.SentBytes += (uint32)J1939Rm_Queue[best].length;
+        } else {
+            J1939Rm_Queue[best].status = J1939RM_STATUS_FAILED;
+            ++J1939Rm_Statistics.FailedFrames;
+        }
+        ++sent;
     }
 }
 
@@ -84,6 +112,10 @@ Std_ReturnType J1939Rm_Request(uint32 pgn, uint8 priority, uint8 destination,
 {
     uint8 i;
     uint8 j;
+    uint8 slot = J1939RM_QUEUE_SIZE;
+    uint8 worst = J1939RM_QUEUE_SIZE;
+    uint8 worstPriority = 0U;
+    boolean preempt = FALSE;
 
     if ((J1939Rm_Initialized == FALSE) || (data == NULL_PTR) ||
         (length > 8U) || (priority > 7U)) {
@@ -92,16 +124,84 @@ Std_ReturnType J1939Rm_Request(uint32 pgn, uint8 priority, uint8 destination,
         return E_NOT_OK;
     }
 
+    /* 同 PGN 复用既有槽位，避免状态查询命中旧记录或重复发送。 */
     for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
-        if (J1939Rm_Queue[i].status == J1939RM_STATUS_FREE) {
-            J1939Rm_Queue[i].pgn = pgn;
-            J1939Rm_Queue[i].priority = priority;
-            J1939Rm_Queue[i].destination = destination;
-            J1939Rm_Queue[i].length = length;
-            for (j = 0U; j < length; ++j) {
-                J1939Rm_Queue[i].data[j] = data[j];
+        if ((J1939Rm_Queue[i].pgn == pgn) &&
+            (J1939Rm_Queue[i].status != J1939RM_STATUS_FREE)) {
+            slot = i;
+            break;
+        }
+    }
+    /* 抢占统计：存在更低优先级（数值更大）的待发请求。 */
+    for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+        if ((J1939Rm_Queue[i].status == J1939RM_STATUS_PENDING) &&
+            (J1939Rm_Queue[i].pgn != pgn) &&
+            (J1939Rm_Queue[i].priority > priority)) {
+            preempt = TRUE;
+            break;
+        }
+    }
+    if (slot >= J1939RM_QUEUE_SIZE) {
+        for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+            if (J1939Rm_Queue[i].status == J1939RM_STATUS_FREE) {
+                slot = i;
+                break;
             }
-            J1939Rm_Queue[i].status = J1939RM_STATUS_PENDING;
+        }
+    }
+    if (slot >= J1939RM_QUEUE_SIZE) {
+        for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+            if ((J1939Rm_Queue[i].status == J1939RM_STATUS_SENT) ||
+                (J1939Rm_Queue[i].status == J1939RM_STATUS_FAILED)) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot >= J1939RM_QUEUE_SIZE) {
+        /* 队列全为待发：仅高优先级请求可抢占最低优先级槽位。 */
+        for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+            if (J1939Rm_Queue[i].status == J1939RM_STATUS_PENDING) {
+                if ((worst >= J1939RM_QUEUE_SIZE) ||
+                    (J1939Rm_Queue[i].priority > worstPriority)) {
+                    worst = i;
+                    worstPriority = J1939Rm_Queue[i].priority;
+                }
+            }
+        }
+        if ((worst >= J1939RM_QUEUE_SIZE) || (priority >= worstPriority)) {
+            return E_NOT_OK;
+        }
+        slot = worst;
+        preempt = TRUE;
+    }
+    J1939Rm_Queue[slot].pgn = pgn;
+    J1939Rm_Queue[slot].priority = priority;
+    J1939Rm_Queue[slot].destination = destination;
+    J1939Rm_Queue[slot].length = length;
+    for (j = 0U; j < length; ++j) {
+        J1939Rm_Queue[slot].data[j] = data[j];
+    }
+    J1939Rm_Queue[slot].status = J1939RM_STATUS_PENDING;
+    if (preempt == TRUE) {
+        ++J1939Rm_Statistics.Preemptions;
+    }
+    return E_OK;
+}
+
+Std_ReturnType J1939Rm_Cancel(uint32 pgn)
+{
+    uint8 i;
+
+    if (J1939Rm_Initialized == FALSE) {
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
+        if ((J1939Rm_Queue[i].pgn == pgn) &&
+            (J1939Rm_Queue[i].status == J1939RM_STATUS_PENDING)) {
+            J1939Rm_Queue[i].status = J1939RM_STATUS_FREE;
+            J1939Rm_Queue[i].length = 0U;
+            ++J1939Rm_Statistics.Cancelled;
             return E_OK;
         }
     }
@@ -112,6 +212,9 @@ J1939Rm_StatusType J1939Rm_GetStatus(uint32 pgn)
 {
     uint8 i;
 
+    if (J1939Rm_Initialized == FALSE) {
+        return J1939RM_STATUS_FREE;
+    }
     for (i = 0U; i < J1939RM_QUEUE_SIZE; ++i) {
         if ((J1939Rm_Queue[i].pgn == pgn) &&
             (J1939Rm_Queue[i].status != J1939RM_STATUS_FREE)) {
@@ -119,6 +222,25 @@ J1939Rm_StatusType J1939Rm_GetStatus(uint32 pgn)
         }
     }
     return J1939RM_STATUS_FREE;
+}
+
+Std_ReturnType J1939Rm_SetBandwidthLimit(uint8 maxFramesPerCycle)
+{
+    if ((J1939Rm_Initialized == FALSE) || (maxFramesPerCycle == 0U) ||
+        (maxFramesPerCycle > J1939RM_QUEUE_SIZE)) {
+        return E_NOT_OK;
+    }
+    J1939Rm_BandwidthLimit = maxFramesPerCycle;
+    return E_OK;
+}
+
+Std_ReturnType J1939Rm_GetStatistics(J1939Rm_StatisticsType *stats)
+{
+    if ((J1939Rm_Initialized == FALSE) || (stats == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    *stats = J1939Rm_Statistics;
+    return E_OK;
 }
 
 void J1939Rm_GetVersionInfo(Std_VersionInfoType *versioninfo)
@@ -134,3 +256,6 @@ void J1939Rm_GetVersionInfo(Std_VersionInfoType *versioninfo)
     versioninfo->sw_minor_version = SMARTCAROS_SW_MINOR_VERSION;
     versioninfo->sw_patch_version = SMARTCAROS_SW_PATCH_VERSION;
 }
+
+#define LIB_STOP_SEC_CODE
+#include "Lib_MemMap.h"

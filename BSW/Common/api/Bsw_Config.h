@@ -97,6 +97,7 @@
 #define BSW_MODULE_ID_UDPNM             ((uint16)103U)
 #define BSW_MODULE_ID_J1939RM           ((uint16)104U)
 #define BSW_MODULE_ID_SOMEIPNM          ((uint16)105U)
+#define BSW_MODULE_ID_PNC               ((uint16)106U)
 
 /*==============================================================================
  * 规模配置（可按 ECU 裁剪）

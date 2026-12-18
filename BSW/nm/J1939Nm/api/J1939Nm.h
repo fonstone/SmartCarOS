@@ -2,9 +2,8 @@
  * @file    J1939Nm.h
  * @brief   SmartCarOs J1939 网络管理（J1939 Network Management）。
  *
- * 实现 J1939 地址声明（Address Claimed / Cannot Claim）与 NM 报文
- * 处理：网络请求/释放驱动 BUS_SLEEP/PREPARE_BUS_SLEEP/READY_SLEEP/
- * NORMAL 状态机，模式变化经 ComM_Nm_* 上报。
+ * 支持地址声明（Address Claim）、NAME 优先级仲裁、Cannot Claim/换址重试、
+ * 请求地址（0xEA00）与命令休眠（0xED00）处理、节点在线监控及 NM 状态机。
  */
 
 #ifndef J1939NM_H
@@ -30,20 +29,25 @@ extern "C" {
 #define J1939NM_MAX_ADDRESS         ((uint8)0xFDU)
 /** @brief 广播/无效地址。 */
 #define J1939NM_NULL_ADDRESS        ((uint8)0xFFU)
+/** @brief 标准 J1939 PGN。 */
+#define J1939NM_PGN_ADDRESS_CLAIMED ((uint32)0x00EE00UL)
+#define J1939NM_PGN_REQUEST_ADDRESS ((uint32)0x00EA00UL)
+#define J1939NM_PGN_COMMAND_SLEEP   ((uint32)0x00ED00UL)
 
-/** @brief 报文类型：NM 报文。 */
+/** @brief 报文类型：NM 报文/地址声明/无法声明/请求地址/命令休眠。 */
 #define J1939NM_MSG_NM              ((uint8)0x01U)
-/** @brief 报文类型：地址声明。 */
 #define J1939NM_MSG_ADDRESS_CLAIM   ((uint8)0x02U)
-/** @brief 报文类型：无法声明地址。 */
 #define J1939NM_MSG_CANNOT_CLAIM    ((uint8)0x03U)
+#define J1939NM_MSG_REQUEST_ADDRESS ((uint8)0x04U)
+#define J1939NM_MSG_COMMAND_SLEEP   ((uint8)0x05U)
 
-/** @brief NM 状态。 */
+/** @brief NM 状态（保留既有数值，增加 READY_BUS_SLEEP=4）。 */
 typedef uint8 J1939Nm_StateType;
 #define J1939NM_STATE_BUS_SLEEP           ((J1939Nm_StateType)0U)
 #define J1939NM_STATE_PREPARE_BUS_SLEEP   ((J1939Nm_StateType)1U)
 #define J1939NM_STATE_READY_SLEEP         ((J1939Nm_StateType)2U)
 #define J1939NM_STATE_NORMAL              ((J1939Nm_StateType)3U)
+#define J1939NM_STATE_READY_BUS_SLEEP     ((J1939Nm_StateType)4U)
 
 /** @brief 地址声明状态。 */
 typedef uint8 J1939Nm_AddressClaimStateType;
@@ -52,62 +56,38 @@ typedef uint8 J1939Nm_AddressClaimStateType;
 #define J1939NM_AC_CLAIMED          ((J1939Nm_AddressClaimStateType)2U)
 #define J1939NM_AC_CANNOT_CLAIM     ((J1939Nm_AddressClaimStateType)3U)
 
-/**
- * @brief  初始化 J1939 NM。
- */
+/** @brief 统计。 */
+typedef struct J1939Nm_StatisticsType_tag {
+    uint32 TxFrames;
+    uint32 RxFrames;
+    uint32 AddressClaims;
+    uint32 Conflicts;
+    uint32 Wakeups;
+    uint32 Sleeps;
+    uint32 NodeTimeouts;
+} J1939Nm_StatisticsType;
+
 void J1939Nm_Init(void);
-
-/**
- * @brief  周期主函数：地址声明状态机 + NM 状态机 + 周期 NM 报文。
- */
 void J1939Nm_MainFunction(void);
-
-/**
- * @brief  请求网络。
- * @param  channel 通道号，0..J1939NM_NUM_CHANNELS-1。
- * @return E_OK 表示请求已记录。
- */
 Std_ReturnType J1939Nm_NetworkRequest(uint8 channel);
-
-/**
- * @brief  释放网络。
- * @param  channel 通道号，0..J1939NM_NUM_CHANNELS-1。
- * @return E_OK 表示释放已记录。
- */
 Std_ReturnType J1939Nm_NetworkRelease(uint8 channel);
-
-/**
- * @brief  读取 NM 状态。
- * @param  channel 通道号。
- * @return 当前状态；通道越界返回 J1939NM_STATE_BUS_SLEEP。
- */
+Std_ReturnType J1939Nm_PassiveStartUp(uint8 channel);
 uint8 J1939Nm_GetState(uint8 channel);
-
-/**
- * @brief  接收指示：处理 NM/地址声明报文。
- * @param  RxPduId    接收 PDU 号。
- * @param  PduInfoPtr 收到的 8 字节报文。
- */
+Std_ReturnType J1939Nm_SetName(uint8 channel, uint64 name);
+uint64 J1939Nm_GetName(uint8 channel);
+Std_ReturnType J1939Nm_SetPreferredAddress(uint8 channel, uint8 address);
+uint8 J1939Nm_GetAddress(uint8 channel);
+Std_ReturnType J1939Nm_StartAddressClaim(uint8 channel);
 void J1939Nm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
-
-/**
- * @brief  发送确认。
- * @param  TxPduId 已完成发送的 PDU 号。
- */
 void J1939Nm_TxConfirmation(PduIdType TxPduId);
-
-/**
- * @brief  读取地址声明状态。
- * @param  channel 通道号。
- * @return 地址声明状态；通道越界返回 J1939NM_AC_NOT_CLAIMED。
- */
 uint8 J1939Nm_GetAddressClaimState(uint8 channel);
-
-/**
- * @brief  读取版本信息。
- * @param  versioninfo 输出缓冲，不可为 NULL_PTR。
- */
+boolean J1939Nm_IsNodeOnline(uint8 channel, uint8 address);
+Std_ReturnType J1939Nm_GetStatistics(J1939Nm_StatisticsType *stats);
 void J1939Nm_GetVersionInfo(Std_VersionInfoType *versioninfo);
+
+/** @brief 目标板 HAL：发送 J1939 NM 帧（弱符号，默认成功）。 */
+Std_ReturnType J1939Nm_Hal_Transmit(uint8 channel, const uint8 *data,
+                                    uint16 length);
 
 #ifdef __cplusplus
 }

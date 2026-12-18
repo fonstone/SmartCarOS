@@ -1495,8 +1495,8 @@ static void test_eth_priority_ring(void)
 static void test_udpnm_pnc_comm(void)
 {
     PduInfoType info;
-    uint8 nmPdu[8] = { 0x50U, 0x01U, 0x00U, 0x00U, 0x00U, 0x01U, 0U, 0U };
-    uint8 nmZero[8] = { 0x50U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0U, 0U };
+    uint8 nmPdu[10] = { 0x02U, 0x50U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0x01U };
+    uint8 nmZero[10] = { 0x00U, 0x50U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0x00U };
     ComM_ModeType mode = COMM_NO_COMMUNICATION;
 
     TEST_BEGIN("UdpNm PNC -> ComM partial wake");
@@ -1508,7 +1508,7 @@ static void test_udpnm_pnc_comm(void)
     TEST_ASSERT_EQ(E_OK, UdpNm_SetPncFilterMask(0U, 0x000000FFUL));
     info.SduDataPtr = nmPdu;
     info.SduMetaDataPtr = NULL_PTR;
-    info.SduLength = 8U;
+    info.SduLength = 10U;
     UdpNm_RxIndication(0U, &info);
     TEST_ASSERT_EQ(1UL, UdpNm_GetPncVector(0U));
     UdpNm_MainFunction();

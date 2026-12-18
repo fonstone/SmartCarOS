@@ -69,6 +69,8 @@ typedef struct PduR_StatisticsType_tag {
 void PduR_Init(void);
 /** @brief 反初始化。 */
 void PduR_DeInit(void);
+/** @brief 查询是否已初始化。 */
+boolean PduR_IsInitialized(void);
 
 /** @brief 通用发送（按路由表分发，一源可多目标）。 */
 Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType *PduInfoPtr);
