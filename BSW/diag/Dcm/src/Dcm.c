@@ -65,7 +65,10 @@ static uint8   Dcm_PendingSid;
 static boolean Dcm_TxPending;
 static boolean Dcm_PendingNrcSent;
 static boolean Dcm_ServicePending;
+static boolean Dcm_CompletingPending;
 static PduIdType Dcm_RequestSource;
+static PduIdType Dcm_PendingSource;
+static PduIdType Dcm_TxSource;
 static uint32  Dcm_P2Timer;
 static uint32  Dcm_P2StarTimer;
 static Dcm_DidType Dcm_Dids[DCM_NUM_DIDS];
@@ -96,7 +99,9 @@ static uint32 Dcm_ParseBigEndian(const uint8 *data, uint8 length);
 static void Dcm_EncodeBigEndian(uint8 *buffer, uint32 value, uint8 length);
 static uint32 Dcm_GenerateSeed(void);
 static uint32 Dcm_ComputeKey(uint8 level, uint32 seed);
-static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length);
+static boolean Dcm_IsDoIPSource(PduIdType source);
+static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length,
+                                         PduIdType source);
 static void Dcm_StartResponse(uint16 length, uint8 sid);
 static void Dcm_SendNegative(uint8 sid, uint8 nrc);
 static boolean Dcm_SuppressPositive(uint8 subfunction);
@@ -205,18 +210,29 @@ static void Dcm_SaveLastResponse(const uint8 *buffer, uint16 length)
 }
 
 /**
+ * @brief  判断源 PDU 是否属于 DoIP 诊断连接范围。
+ */
+static boolean Dcm_IsDoIPSource(PduIdType source)
+{
+    return ((source >= DOIP_DCM_RX_PDU_BASE) &&
+            (source < (PduIdType)(DOIP_DCM_RX_PDU_BASE +
+                                  DOIP_NUM_CONNECTIONS))) ? TRUE : FALSE;
+}
+
+/**
  * @brief  通过 PduR 或 DoIP 发送一帧诊断响应。
  */
-static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length)
+static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length,
+                                         PduIdType source)
 {
     PduInfoType info;
 
     info.SduDataPtr = buffer;
     info.SduMetaDataPtr = NULL_PTR;
     info.SduLength = length;
-    if (Dcm_RequestSource >= DOIP_DCM_RX_PDU_BASE) {
-        return DoIP_Transmit((PduIdType)(Dcm_RequestSource -
-                                         DOIP_DCM_RX_PDU_BASE), &info);
+    if (Dcm_IsDoIPSource(source) == TRUE) {
+        return DoIP_Transmit((PduIdType)(source - DOIP_DCM_RX_PDU_BASE),
+                             &info);
     }
     return PduR_DcmTransmit(DCM_TX_PDU_ID, &info);
 }
@@ -228,13 +244,19 @@ static void Dcm_StartResponse(uint16 length, uint8 sid)
 {
     Dcm_SaveLastResponse(Dcm_TxBuffer, length);
     Dcm_TxLength = length;
-    Dcm_PendingSid = sid;
-    Dcm_P2Timer = 0U;
-    Dcm_P2StarTimer = 0U;
-    Dcm_PendingNrcSent = FALSE;
-    Dcm_ServicePending = FALSE;
+    Dcm_TxSource = Dcm_RequestSource;
+    if ((Dcm_ServicePending == FALSE) || (Dcm_CompletingPending == TRUE)) {
+        Dcm_PendingSid = sid;
+        Dcm_P2Timer = 0U;
+        Dcm_P2StarTimer = 0U;
+        Dcm_PendingNrcSent = FALSE;
+        if (Dcm_CompletingPending == TRUE) {
+            Dcm_CompletingPending = FALSE;
+            Dcm_ServicePending = FALSE;
+        }
+    }
 
-    if (Dcm_TransmitBuffer(Dcm_TxBuffer, length) == E_OK) {
+    if (Dcm_TransmitBuffer(Dcm_TxBuffer, length, Dcm_TxSource) == E_OK) {
         Dcm_TxPending = FALSE;
     } else {
         Dcm_TxPending = TRUE;
@@ -630,13 +652,6 @@ static void Dcm_HandleWriteDataByIdentifier(const uint8 *data, uint16 length)
         return;
     }
 
-    did = (uint16)(((uint16)data[1] << 8) | (uint16)data[2]);
-    entry = Dcm_FindDid(did);
-    if ((entry == NULL_PTR) || (entry->writable == FALSE)) {
-        Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
-                         DCM_NRC_REQUEST_OUT_OF_RANGE);
-        return;
-    }
     if ((Dcm_ActiveSession != DCM_EXTENDED_SESSION) &&
         (Dcm_ActiveSession != DCM_PROGRAMMING_SESSION)) {
         Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
@@ -646,6 +661,14 @@ static void Dcm_HandleWriteDataByIdentifier(const uint8 *data, uint16 length)
     if (Dcm_SecurityLevel < DCM_SECURITY_LEVEL_1) {
         Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
                          DCM_NRC_SECURITY_ACCESS_DENIED);
+        return;
+    }
+
+    did = (uint16)(((uint16)data[1] << 8) | (uint16)data[2]);
+    entry = Dcm_FindDid(did);
+    if ((entry == NULL_PTR) || (entry->writable == FALSE)) {
+        Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
+                         DCM_NRC_REQUEST_OUT_OF_RANGE);
         return;
     }
 
@@ -1094,7 +1117,10 @@ void Dcm_Init(void)
     Dcm_TxPending = FALSE;
     Dcm_PendingNrcSent = FALSE;
     Dcm_ServicePending = FALSE;
+    Dcm_CompletingPending = FALSE;
     Dcm_RequestSource = 0U;
+    Dcm_PendingSource = 0U;
+    Dcm_TxSource = 0U;
     Dcm_P2Timer = 0U;
     Dcm_P2StarTimer = 0U;
     Dcm_PendingSid = 0U;
@@ -1118,6 +1144,10 @@ void Dcm_DeInit(void)
     Dcm_TxPending = FALSE;
     Dcm_PendingNrcSent = FALSE;
     Dcm_ServicePending = FALSE;
+    Dcm_CompletingPending = FALSE;
+    Dcm_RequestSource = 0U;
+    Dcm_PendingSource = 0U;
+    Dcm_TxSource = 0U;
     Dcm_LastResponseLength = 0U;
     Dcm_ResetState();
 }
@@ -1130,7 +1160,7 @@ void Dcm_MainFunction(void)
         return;
     }
 
-    /* 服务待处理：P2 到点发送 0x78，P2* 超时放弃并上报内部错误。 */
+    /* 服务待处理：P2 到点发送 0x78，失败重试，P2* 超时放弃并上报错误。 */
     if (Dcm_ServicePending == TRUE) {
         if (Dcm_PendingNrcSent == FALSE) {
             Dcm_P2Timer += period;
@@ -1138,10 +1168,22 @@ void Dcm_MainFunction(void)
                 Dcm_PendingNrc[0] = DCM_SID_NEGATIVE_RESPONSE;
                 Dcm_PendingNrc[1] = Dcm_PendingSid;
                 Dcm_PendingNrc[2] = DCM_NRC_RESPONSE_PENDING;
-                Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
-                (void)Dcm_TransmitBuffer(Dcm_PendingNrc, 3U);
-                Dcm_PendingNrcSent = TRUE;
-                Dcm_P2StarTimer = 0U;
+                if (Dcm_TransmitBuffer(Dcm_PendingNrc, 3U,
+                                       Dcm_PendingSource) == E_OK) {
+                    Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
+                    Dcm_PendingNrcSent = TRUE;
+                    Dcm_P2StarTimer = 0U;
+                } else {
+                    Dcm_P2StarTimer += period;
+                    if (Dcm_P2StarTimer >= DCM_P2_STAR_TIMEOUT_MS) {
+                        Dcm_ServicePending = FALSE;
+                        Dcm_PendingNrcSent = FALSE;
+                        Dcm_P2Timer = 0U;
+                        Dcm_P2StarTimer = 0U;
+                        BSW_DET_REPORT(BSW_MODULE_ID_DCM,
+                                       BSW_API_MAIN_FUNCTION, BSW_E_INTERNAL);
+                    }
+                }
             }
         } else {
             Dcm_P2StarTimer += period;
@@ -1158,7 +1200,8 @@ void Dcm_MainFunction(void)
         /* P2/P2*：响应发送失败时重试，超过 P2 发送 0x78，超过 P2* 放弃。 */
         Dcm_P2Timer += period;
 
-        if (Dcm_TransmitBuffer(Dcm_TxBuffer, Dcm_TxLength) == E_OK) {
+        if (Dcm_TransmitBuffer(Dcm_TxBuffer, Dcm_TxLength,
+                               Dcm_TxSource) == E_OK) {
             Dcm_TxPending = FALSE;
             Dcm_PendingNrcSent = FALSE;
             Dcm_P2Timer = 0U;
@@ -1168,10 +1211,21 @@ void Dcm_MainFunction(void)
                 Dcm_PendingNrc[0] = DCM_SID_NEGATIVE_RESPONSE;
                 Dcm_PendingNrc[1] = Dcm_PendingSid;
                 Dcm_PendingNrc[2] = DCM_NRC_RESPONSE_PENDING;
-                Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
-                if (Dcm_TransmitBuffer(Dcm_PendingNrc, 3U) == E_OK) {
+                if (Dcm_TransmitBuffer(Dcm_PendingNrc, 3U,
+                                       Dcm_TxSource) == E_OK) {
+                    Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
                     Dcm_PendingNrcSent = TRUE;
                     Dcm_P2StarTimer = 0U;
+                } else {
+                    Dcm_P2StarTimer += period;
+                    if (Dcm_P2StarTimer >= DCM_P2_STAR_TIMEOUT_MS) {
+                        Dcm_TxPending = FALSE;
+                        Dcm_PendingNrcSent = FALSE;
+                        Dcm_P2Timer = 0U;
+                        Dcm_P2StarTimer = 0U;
+                        BSW_DET_REPORT(BSW_MODULE_ID_DCM,
+                                       BSW_API_MAIN_FUNCTION, BSW_E_INTERNAL);
+                    }
                 }
             }
         } else {
@@ -1307,6 +1361,9 @@ void Dcm_TxConfirmation(PduIdType TxPduId, Std_ReturnType Result)
         Dcm_PendingNrcSent = FALSE;
         Dcm_P2Timer = 0U;
         Dcm_P2StarTimer = 0U;
+    } else if ((Dcm_ServicePending == TRUE) &&
+               (Dcm_PendingNrcSent == TRUE)) {
+        Dcm_PendingNrcSent = FALSE;
     } else {
         Dcm_TxPending = TRUE;
     }
@@ -1321,6 +1378,7 @@ Std_ReturnType Dcm_RequestPending(uint8 sid)
     }
     Dcm_ServicePending = TRUE;
     Dcm_PendingSid = sid;
+    Dcm_PendingSource = Dcm_RequestSource;
     Dcm_PendingNrcSent = FALSE;
     Dcm_TxPending = FALSE;
     Dcm_P2Timer = 0U;
@@ -1331,17 +1389,33 @@ Std_ReturnType Dcm_RequestPending(uint8 sid)
 void Dcm_CompletePending(const uint8 *response, uint16 length)
 {
     uint16 i;
+    PduIdType savedSource;
 
-    if ((Dcm_Initialized == FALSE) || (response == NULL_PTR) ||
-        (length == 0U) || (length > DCM_MAX_RESPONSE_LENGTH)) {
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_RECEIVE,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
+    if ((response == NULL_PTR) || (length == 0U) ||
+        (length > DCM_MAX_RESPONSE_LENGTH)) {
         BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_RECEIVE,
                        BSW_E_PARAM_POINTER);
+        return;
+    }
+    if (Dcm_ServicePending == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_RECEIVE,
+                       BSW_E_PARAM_STATE);
         return;
     }
     for (i = 0U; i < length; ++i) {
         Dcm_TxBuffer[i] = response[i];
     }
+    savedSource = Dcm_RequestSource;
+    Dcm_RequestSource = Dcm_PendingSource;
+    Dcm_CompletingPending = TRUE;
     Dcm_StartResponse(length, Dcm_PendingSid);
+    Dcm_CompletingPending = FALSE;
+    Dcm_RequestSource = savedSource;
 }
 
 boolean Dcm_IsResponsePending(void)

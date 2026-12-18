@@ -53,6 +53,7 @@ static Std_ReturnType Dlt_Push(uint8 type, uint16 messageId, uint8 severity,
 {
     Dlt_EntryType *entry;
     uint16 i;
+    uint16 copyLimit;
 
     if (severity > Dlt_SeverityThreshold) {
         ++Dlt_FilteredMessages;
@@ -74,7 +75,10 @@ static Std_ReturnType Dlt_Push(uint8 type, uint16 messageId, uint8 severity,
         entry->text[i] = '\0';
     }
     if (text != NULL_PTR) {
-        for (i = 0U; (i < length) && (i < (uint16)(DLT_TEXT_MAX - 1U)); ++i) {
+        copyLimit = (type == DLT_TYPE_BINARY)
+                        ? (uint16)DLT_TEXT_MAX
+                        : (uint16)(DLT_TEXT_MAX - 1U);
+        for (i = 0U; (i < length) && (i < copyLimit); ++i) {
             entry->text[i] = text[i];
         }
     }
@@ -230,7 +234,7 @@ Std_ReturnType Dlt_SendBinary(uint16 messageId, uint8 severity,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
-    if ((length == 0U) || (length >= DLT_TEXT_MAX)) {
+    if ((length == 0U) || (length > (uint16)DLT_TEXT_MAX)) {
         BSW_DET_REPORT(BSW_MODULE_ID_DLT, BSW_API_TRANSMIT,
                        BSW_E_PARAM_LENGTH);
         return E_NOT_OK;
@@ -302,7 +306,7 @@ static uint16 Dlt_FormatText(char *out, uint16 capacity, const char *format,
             if (signedValue < 0) {
                 out[pos] = '-';
                 ++pos;
-                value = (uint32)(-signedValue);
+                value = (uint32)0U - (uint32)signedValue;
             } else {
                 value = (uint32)signedValue;
             }

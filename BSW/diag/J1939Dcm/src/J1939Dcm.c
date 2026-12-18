@@ -217,7 +217,7 @@ void J1939Dcm_MainFunction(void)
 
     J1939Dcm_CycleTimer += period;
     if (J1939Dcm_CycleTimer >= J1939Dcm_BroadcastPeriod) {
-        J1939Dcm_CycleTimer = 0U;
+        J1939Dcm_CycleTimer -= J1939Dcm_BroadcastPeriod;
         J1939Dcm_SendDtcFrames(FALSE);
     }
 }
@@ -253,7 +253,7 @@ Std_ReturnType J1939Dcm_RxIndication(PduIdType RxPduId,
     pgn = (uint32)data[1] |
           ((uint32)data[2] << 8) |
           ((uint32)data[3] << 16);
-    if ((pgn == J1939DCM_PGN_REQUEST) && (PduInfoPtr->SduLength >= 8U)) {
+    if ((pgn == J1939DCM_PGN_REQUEST) && (PduInfoPtr->SduLength >= 7U)) {
         pgn = (uint32)data[4] |
               ((uint32)data[5] << 8) |
               ((uint32)data[6] << 16);
@@ -363,8 +363,12 @@ Std_ReturnType J1939Dcm_GetLastFrame(uint8 *buffer, uint8 *length)
 {
     uint8 i;
 
-    if ((J1939Dcm_Initialized == FALSE) || (buffer == NULL_PTR) ||
-        (length == NULL_PTR)) {
+    if (J1939Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_J1939DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((buffer == NULL_PTR) || (length == NULL_PTR)) {
         BSW_DET_REPORT(BSW_MODULE_ID_J1939DCM, BSW_API_GET_MODE,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;

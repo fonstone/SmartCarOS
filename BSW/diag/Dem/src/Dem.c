@@ -5,6 +5,7 @@
 
 #include "Dem.h"
 #include "FiM.h"
+#include "NvM.h"
 #include "Det.h"
 
 #define DEM_DEFAULT_DEBOUNCE_STEP   ((uint16)1U)
@@ -16,6 +17,9 @@
 #define DEM_STATUS_FAILURE_MASK     ((uint8)0xAFU)
 #define DEM_DTC_ALL                 ((uint32)0xFFFFFFFFUL)
 #define DEM_NVM_MAGIC               ((uint32)0x44454D31UL) /* 'DEM1' */
+#define DEM_NVM_EVENT_BASE          ((uint16)9U)
+#define DEM_NVM_EVENT_SIZE          ((uint8)12U)
+#define DEM_NVM_BLOCK1_MASK         ((uint32)0x00000001UL)
 #define DEM_DEFAULT_EVENT(dtc) \
     { (dtc), 1U, DEM_DEFAULT_DEBOUNCE_STEP, DEM_DEFAULT_DEBOUNCE_MAX, \
       DEM_DEFAULT_DEBOUNCE_MIN, DEM_DEFAULT_AGING_CYCLE, TRUE, 1U, 1U }
@@ -56,10 +60,6 @@ typedef struct Dem_NvDataType_tag {
     uint16 failedMask;
 } Dem_NvDataType;
 
-/* NvM 由存储栈提供；此处仅声明本模块使用的最小接口。 */
-extern Std_ReturnType NvM_ReadBlock(uint16 blockId, void *data);
-extern Std_ReturnType NvM_WriteBlock(uint16 blockId, const void *data);
-
 #define LIB_START_SEC_CONST
 #include "Lib_MemMap.h"
 
@@ -83,10 +83,16 @@ static const Dem_EventConfigType Dem_EventConfig[DEM_NUM_EVENTS] = {
 
 static Dem_EventType Dem_Events[DEM_NUM_EVENTS];
 static Dem_NvDataType Dem_NvData;
+static uint8 Dem_EventNvImages[DEM_NUM_EVENTS][DEM_NVM_EVENT_SIZE];
+static boolean Dem_EventTouched[DEM_NUM_EVENTS];
+static boolean Dem_EventDirty[DEM_NUM_EVENTS];
+static uint32 Dem_WriteMask;
 static uint32 Dem_TimeStamp;
 static uint8  Dem_WriteRetry;
 static uint16 Dem_RestoreWait;
 static boolean Dem_RestorePending;
+static boolean Dem_WritePending;
+static boolean Dem_Block1Dirty;
 static boolean Dem_Dirty;
 static boolean Dem_Initialized;
 
@@ -131,6 +137,82 @@ static void Dem_ClearEvent(Dem_EventType *event)
 }
 
 /**
+ * @brief  把单个事件打包为 12 字节 NvM 记录。
+ */
+static void Dem_PackEvent(uint8 *image, const Dem_EventType *event)
+{
+    uint8 debounce = (uint8)event->debounceCounter;
+
+    if (debounce > 0x7FU) {
+        debounce = 0x7FU;
+    }
+    if (event->freezeFrameValid == TRUE) {
+        debounce = (uint8)(debounce | 0x80U);
+    }
+    image[0] = event->status;
+    image[1] = debounce;
+    image[2] = event->failureCount;
+    image[3] = event->agingCounter;
+    image[4] = (uint8)(event->failureTime & 0xFFU);
+    image[5] = (uint8)((event->failureTime >> 8U) & 0xFFU);
+    image[6] = (uint8)((event->failureTime >> 16U) & 0xFFU);
+    image[7] = (uint8)((event->failureTime >> 24U) & 0xFFU);
+    image[8] = event->freezeFrame[0];
+    image[9] = event->freezeFrame[1];
+    image[10] = event->freezeFrame[2];
+    image[11] = event->freezeFrame[3];
+}
+
+/**
+ * @brief  从 NvM 记录恢复事件；merge=TRUE 时保留恢复前本地新事件。
+ */
+static void Dem_UnpackEvent(const uint8 *image, Dem_EventType *event,
+                            boolean merge)
+{
+    uint32 failureTime = (uint32)image[4] |
+                         ((uint32)image[5] << 8U) |
+                         ((uint32)image[6] << 16U) |
+                         ((uint32)image[7] << 24U);
+
+    if (merge == FALSE) {
+        event->status = (uint8)(image[0] &
+                                (uint8)(~DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE));
+        event->debounceCounter = (sint16)(image[1] & 0x7FU);
+        event->failureCount = image[2];
+        event->agingCounter = image[3];
+        event->failureTime = failureTime;
+        event->freezeFrame[0] = image[8];
+        event->freezeFrame[1] = image[9];
+        event->freezeFrame[2] = image[10];
+        event->freezeFrame[3] = image[11];
+        event->freezeFrameValid =
+            ((image[1] & 0x80U) != 0U) ? TRUE : FALSE;
+    } else {
+        uint8 persisted = (uint8)(image[0] &
+            (DEM_STATUS_TEST_FAILED | DEM_STATUS_PENDING_DTC |
+             DEM_STATUS_CONFIRMED_DTC | DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR |
+             DEM_STATUS_WARNING_INDICATOR_REQUESTED));
+
+        event->status |= persisted;
+        if ((event->freezeFrameValid == FALSE) &&
+            ((image[1] & 0x80U) != 0U)) {
+            event->freezeFrame[0] = image[8];
+            event->freezeFrame[1] = image[9];
+            event->freezeFrame[2] = image[10];
+            event->freezeFrame[3] = image[11];
+            event->freezeFrameValid = TRUE;
+            event->failureTime = failureTime;
+        }
+        if (event->failureCount < image[2]) {
+            event->failureCount = image[2];
+        }
+        if ((event->failureTime == 0UL) && (failureTime != 0UL)) {
+            event->failureTime = failureTime;
+        }
+    }
+}
+
+/**
  * @brief  按去抖结果推进事件状态机。
  */
 static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
@@ -138,11 +220,16 @@ static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
 {
     const Dem_EventConfigType *cfg = &Dem_EventConfig[eventId];
     uint8 oldStatus = event->status;
+    sint16 oldDebounce = event->debounceCounter;
+    uint8 oldFailure = event->failureCount;
+    uint8 oldAging = event->agingCounter;
+    boolean oldFreeze = event->freezeFrameValid;
     sint16 step = (sint16)cfg->debounceStep;
 
     if (step <= 0) {
         step = 1;
     }
+    Dem_EventTouched[eventId] = TRUE;
 
     if (failed == TRUE) {
         if (event->debounceCounter < (sint16)cfg->debounceMax) {
@@ -162,6 +249,9 @@ static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
             event->status |= DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE;
             event->status |= DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR;
 
+            if (event->failureCount < 0xFFU) {
+                ++event->failureCount;
+            }
             if ((event->status & DEM_STATUS_CONFIRMED_DTC) == 0U) {
                 event->status |= DEM_STATUS_CONFIRMED_DTC;
                 event->status |= DEM_STATUS_WARNING_INDICATOR_REQUESTED;
@@ -173,10 +263,6 @@ static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
                     event->freezeFrameValid = TRUE;
                     event->failureTime = Dem_TimeStamp;
                 }
-            }
-
-            if (event->failureCount < 0xFFU) {
-                ++event->failureCount;
             }
             event->agingCounter = 0U;
         }
@@ -194,28 +280,23 @@ static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
 
         if (event->debounceCounter <= (sint16)cfg->debounceMin) {
             event->status &= (uint8)(~DEM_STATUS_TEST_FAILED);
-            if ((event->status & DEM_STATUS_CONFIRMED_DTC) != 0U) {
-                if (event->agingCounter < cfg->agingCycle) {
-                    ++event->agingCounter;
-                }
-                if (event->agingCounter >= cfg->agingCycle) {
-                    event->status &= (uint8)(~DEM_STATUS_CONFIRMED_DTC);
-                    event->status &= (uint8)(~DEM_STATUS_PENDING_DTC);
-                    event->status &= (uint8)(~DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR);
-                    event->status &= (uint8)(~DEM_STATUS_WARNING_INDICATOR_REQUESTED);
-                    event->agingCounter = 0U;
-                    event->failureCount = 0U;
-                    event->freezeFrameValid = FALSE;
-                }
-            } else {
+            if ((event->status & DEM_STATUS_CONFIRMED_DTC) == 0U) {
                 event->status &= (uint8)(~DEM_STATUS_PENDING_DTC);
             }
         }
     }
 
-    if (event->status != oldStatus) {
+    if ((event->status != oldStatus) ||
+        (event->debounceCounter != oldDebounce) ||
+        (event->failureCount != oldFailure) ||
+        (event->agingCounter != oldAging) ||
+        (event->freezeFrameValid != oldFreeze)) {
         Dem_Dirty = TRUE;
-        FiM_EventStatusUpdate((Dem_EventIdType)eventId, event->status);
+        Dem_Block1Dirty = TRUE;
+        Dem_EventDirty[eventId] = TRUE;
+        if (event->status != oldStatus) {
+            FiM_EventStatusUpdate((Dem_EventIdType)eventId, event->status);
+        }
     }
 }
 
@@ -252,6 +333,7 @@ static void Dem_ApplyNvData(void)
     uint16 bit;
 
     for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        uint8 oldStatus = Dem_Events[i].status;
         bit = (uint16)(1UL << i);
 
         if ((Dem_NvData.confirmedMask & bit) != 0U) {
@@ -267,6 +349,184 @@ static void Dem_ApplyNvData(void)
             Dem_Events[i].status &= (uint8)(~DEM_STATUS_TEST_NOT_COMPLETED_SINCE_LAST_CLEAR);
             Dem_Events[i].status &= (uint8)(~DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE);
         }
+        if (Dem_Events[i].status != oldStatus) {
+            FiM_EventStatusUpdate((Dem_EventIdType)i, Dem_Events[i].status);
+        }
+    }
+}
+
+static uint16 Dem_Crc16(const uint8 *data, uint16 length)
+{
+    uint16 crc = 0xFFFFU;
+    uint16 i;
+    uint8 bit;
+
+    for (i = 0U; i < length; ++i) {
+        crc = (uint16)(crc ^ ((uint16)data[i] << 8U));
+        for (bit = 0U; bit < 8U; ++bit) {
+            if ((crc & 0x8000U) != 0U) {
+                crc = (uint16)((uint16)(crc << 1U) ^ 0x1021U);
+            } else {
+                crc = (uint16)(crc << 1U);
+            }
+        }
+    }
+    return crc;
+}
+
+static void Dem_RestoreEventRecords(void)
+{
+    uint8 i;
+
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        uint8 image[NVM_CFG_IMAGE_LENGTH];
+        uint16 storedCrc;
+        uint16 computedCrc;
+        uint8 oldStatus;
+        boolean touched;
+
+        if (MemIf_Read(MEMIF_DEVICE_FEE,
+                       (uint16)(DEM_NVM_EVENT_BASE + i), 0U, image,
+                       (uint16)NVM_CFG_IMAGE_LENGTH) != E_OK) {
+            continue;
+        }
+        storedCrc = (uint16)((uint16)image[12] |
+                             ((uint16)image[13] << 8U));
+        computedCrc = Dem_Crc16(image, (uint16)DEM_NVM_EVENT_SIZE);
+        if (storedCrc != computedCrc) {
+            continue;
+        }
+        oldStatus = Dem_Events[i].status;
+        touched = Dem_EventTouched[i];
+        Dem_UnpackEvent(image, &Dem_Events[i], touched);
+        if ((Dem_Events[i].status != oldStatus) && (touched == TRUE)) {
+            Dem_Dirty = TRUE;
+            Dem_Block1Dirty = TRUE;
+            Dem_EventDirty[i] = TRUE;
+        }
+        if (Dem_Events[i].status != oldStatus) {
+            FiM_EventStatusUpdate((Dem_EventIdType)i, Dem_Events[i].status);
+        }
+    }
+}
+
+static boolean Dem_RestoreActive(void)
+{
+    return Dem_RestorePending;
+}
+
+static boolean Dem_EventDirtyAny(void)
+{
+    uint8 i;
+
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        if (Dem_EventDirty[i] == TRUE) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static boolean Dem_StartWrite(void)
+{
+    uint8 i;
+    boolean allOk = TRUE;
+    boolean queued = FALSE;
+
+    Dem_BuildNvData();
+    if (NvM_WriteBlock(DEM_NVM_BLOCK_ID, &Dem_NvData) == E_OK) {
+        Dem_WriteMask |= DEM_NVM_BLOCK1_MASK;
+        Dem_Block1Dirty = FALSE;
+        queued = TRUE;
+    } else {
+        allOk = FALSE;
+    }
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        if (Dem_EventDirty[i] == TRUE) {
+            Dem_PackEvent(Dem_EventNvImages[i], &Dem_Events[i]);
+            if (NvM_WriteBlock((uint16)(DEM_NVM_EVENT_BASE + i),
+                               Dem_EventNvImages[i]) == E_OK) {
+                Dem_WriteMask |= (1UL << (i + 1U));
+                Dem_EventDirty[i] = FALSE;
+                queued = TRUE;
+            } else {
+                allOk = FALSE;
+            }
+        }
+    }
+    if (queued == TRUE) {
+        Dem_WritePending = TRUE;
+    }
+    if (allOk == FALSE) {
+        Dem_WriteRetry = 10U;
+        Dem_Dirty = TRUE;
+    } else {
+        Dem_WriteRetry = 0U;
+    }
+    return allOk;
+}
+
+static void Dem_CheckWriteCompletion(void)
+{
+    uint8 i;
+    boolean anyPending = FALSE;
+    boolean anyFailed = FALSE;
+
+    if ((Dem_WriteMask & DEM_NVM_BLOCK1_MASK) != 0UL) {
+        uint8 result = NVM_REQ_NOT_OK;
+
+        if ((NvM_GetErrorStatus(DEM_NVM_BLOCK_ID, &result) == E_OK) &&
+            (result != NVM_REQ_PENDING)) {
+            if (result != NVM_REQ_OK) {
+                anyFailed = TRUE;
+                Dem_Block1Dirty = TRUE;
+            }
+            Dem_WriteMask &= ~DEM_NVM_BLOCK1_MASK;
+        } else if (result == NVM_REQ_PENDING) {
+            anyPending = TRUE;
+        } else {
+            anyFailed = TRUE;
+            Dem_Block1Dirty = TRUE;
+            Dem_WriteMask &= ~DEM_NVM_BLOCK1_MASK;
+        }
+    }
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        uint32 bit = (1UL << (i + 1U));
+
+        if ((Dem_WriteMask & bit) == 0UL) {
+            continue;
+        }
+        {
+            uint8 result = NVM_REQ_NOT_OK;
+
+            if ((NvM_GetErrorStatus((uint16)(DEM_NVM_EVENT_BASE + i),
+                                    &result) == E_OK) &&
+                (result != NVM_REQ_PENDING)) {
+                if (result != NVM_REQ_OK) {
+                    anyFailed = TRUE;
+                    Dem_EventDirty[i] = TRUE;
+                }
+                Dem_WriteMask &= ~bit;
+            } else if (result == NVM_REQ_PENDING) {
+                anyPending = TRUE;
+            } else {
+                anyFailed = TRUE;
+                Dem_EventDirty[i] = TRUE;
+                Dem_WriteMask &= ~bit;
+            }
+        }
+    }
+    if (anyPending == FALSE) {
+        Dem_WritePending = FALSE;
+        if ((anyFailed == TRUE) || (Dem_Block1Dirty == TRUE) ||
+            (Dem_EventDirtyAny() == TRUE)) {
+            Dem_Dirty = TRUE;
+            if (anyFailed == TRUE) {
+                Dem_WriteRetry = 10U;
+            }
+        } else {
+            Dem_Dirty = FALSE;
+        }
     }
 }
 
@@ -277,13 +537,18 @@ void Dem_Init(void)
 
     for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
         Dem_ClearEvent(&Dem_Events[i]);
+        Dem_EventTouched[i] = FALSE;
+        Dem_EventDirty[i] = FALSE;
     }
     Dem_TimeStamp = 0U;
     Dem_Dirty = FALSE;
+    Dem_Block1Dirty = FALSE;
+    Dem_WritePending = FALSE;
+    Dem_WriteMask = 0UL;
     Dem_WriteRetry = 0U;
     Dem_RestoreWait = 0U;
 
-    /* NvM 块 1 为 8 字节异步读；数据在随后的 MainFunction 中合并。 */
+    /* NvM 块 1 为 8 字节异步读；事件块 9..24 保存完整事件记录。 */
     Dem_NvData.magic = 0UL;
     result = NvM_ReadBlock(DEM_NVM_BLOCK_ID, &Dem_NvData);
     Dem_RestorePending = (result == E_OK) ? TRUE : FALSE;
@@ -291,6 +556,7 @@ void Dem_Init(void)
     /* 同步实现（含主机桩）已把数据复制到镜像中，可直接合并。 */
     if ((result == E_OK) && (Dem_NvData.magic == DEM_NVM_MAGIC)) {
         Dem_ApplyNvData();
+        Dem_RestoreEventRecords();
         Dem_RestorePending = FALSE;
     }
 
@@ -305,9 +571,17 @@ void Dem_Init(void)
 
 void Dem_DeInit(void)
 {
+    uint8 i;
+
     Dem_Initialized = FALSE;
     Dem_Dirty = FALSE;
+    Dem_Block1Dirty = FALSE;
+    Dem_WritePending = FALSE;
+    Dem_WriteMask = 0UL;
     Dem_RestorePending = FALSE;
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        Dem_EventDirty[i] = FALSE;
+    }
 }
 
 void Dem_MainFunction(void)
@@ -319,29 +593,42 @@ void Dem_MainFunction(void)
     ++Dem_TimeStamp;
 
     if (Dem_RestorePending == TRUE) {
-        if (Dem_Dirty == TRUE) {
-            /* 恢复完成前已有新事件，保留实时状态。 */
-            Dem_RestorePending = FALSE;
-        } else if (Dem_NvData.magic == DEM_NVM_MAGIC) {
+        if (Dem_NvData.magic == DEM_NVM_MAGIC) {
             Dem_ApplyNvData();
+            Dem_RestoreEventRecords();
             Dem_RestorePending = FALSE;
         } else {
-            ++Dem_RestoreWait;
-            if (Dem_RestoreWait >= 100U) {
+            uint8 result = NVM_REQ_NOT_OK;
+
+            if ((NvM_GetErrorStatus(DEM_NVM_BLOCK_ID, &result) == E_OK) &&
+                (result != NVM_REQ_PENDING)) {
+                if (Dem_NvData.magic == DEM_NVM_MAGIC) {
+                    Dem_ApplyNvData();
+                    Dem_RestoreEventRecords();
+                }
                 Dem_RestorePending = FALSE;
+            } else if (result != NVM_REQ_PENDING) {
+                ++Dem_RestoreWait;
+                if (Dem_RestoreWait >= 100U) {
+                    Dem_RestorePending = FALSE;
+                }
+            } else {
+                /* 等待异步读完成。 */
             }
         }
+    }
+
+    if (Dem_RestoreActive() == TRUE) {
+        return;
+    }
+
+    if (Dem_WritePending == TRUE) {
+        Dem_CheckWriteCompletion();
     } else if (Dem_Dirty == TRUE) {
         if (Dem_WriteRetry > 0U) {
             --Dem_WriteRetry;
         } else {
-            Dem_BuildNvData();
-            if (NvM_WriteBlock(DEM_NVM_BLOCK_ID, &Dem_NvData) == E_OK) {
-                Dem_Dirty = FALSE;
-                Dem_WriteRetry = 0U;
-            } else {
-                Dem_WriteRetry = 10U;
-            }
+            (void)Dem_StartWrite();
         }
     } else {
         /* 无待持久化数据。 */
@@ -445,11 +732,15 @@ Std_ReturnType Dem_ClearDTC(uint32 dtc)
     if (dtc == DEM_DTC_ALL) {
         for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
             Dem_ClearEvent(&Dem_Events[i]);
+            Dem_EventTouched[i] = TRUE;
+            Dem_EventDirty[i] = TRUE;
             FiM_EventStatusUpdate((Dem_EventIdType)i, Dem_Events[i].status);
         }
         found = TRUE;
     } else if (Dem_FindDtc(dtc, &index) == TRUE) {
         Dem_ClearEvent(&Dem_Events[index]);
+        Dem_EventTouched[index] = TRUE;
+        Dem_EventDirty[index] = TRUE;
         FiM_EventStatusUpdate((Dem_EventIdType)index, Dem_Events[index].status);
         found = TRUE;
     } else {
@@ -462,6 +753,7 @@ Std_ReturnType Dem_ClearDTC(uint32 dtc)
     }
 
     Dem_Dirty = TRUE;
+    Dem_Block1Dirty = TRUE;
     return E_OK;
 }
 
@@ -485,10 +777,14 @@ void Dem_CycleEnd(void)
     for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
         Dem_EventType *event = &Dem_Events[i];
         const Dem_EventConfigType *cfg = &Dem_EventConfig[i];
+        uint8 oldAging = event->agingCounter;
+        uint8 oldFailure = event->failureCount;
+        boolean oldFreeze = event->freezeFrameValid;
 
         oldStatus = event->status;
         status = (uint8)(event->status &
                          (uint8)(~DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE));
+        status |= DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE;
         if (((status & DEM_STATUS_CONFIRMED_DTC) != 0U) &&
             ((status & DEM_STATUS_TEST_FAILED) == 0U)) {
             if (event->agingCounter < cfg->agingCycle) {
@@ -505,8 +801,16 @@ void Dem_CycleEnd(void)
             }
         }
         event->status = status;
-        if (event->status != oldStatus) {
+        if ((event->status != oldStatus) ||
+            (event->agingCounter != oldAging) ||
+            (event->failureCount != oldFailure) ||
+            (event->freezeFrameValid != oldFreeze)) {
             Dem_Dirty = TRUE;
+            Dem_Block1Dirty = TRUE;
+            Dem_EventDirty[i] = TRUE;
+            Dem_EventTouched[i] = TRUE;
+        }
+        if (event->status != oldStatus) {
             FiM_EventStatusUpdate((Dem_EventIdType)i, event->status);
         }
     }

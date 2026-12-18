@@ -32,8 +32,8 @@ typedef struct DoIP_QueueEntryType_tag {
 /** @brief VIN：SMARTCAROS0000001（17 字节）。 */
 static const uint8 DoIP_Vin[DOIP_VIN_LENGTH] = {
     (uint8)'S', (uint8)'M', (uint8)'A', (uint8)'R', (uint8)'T', (uint8)'C',
-    (uint8)'A', (uint8)'R', (uint8)'O', (uint8)'S', (uint8)'0', (uint8)'0',
-    (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'1'
+    (uint8)'A', (uint8)'R', (uint8)'O', (uint8)'S', (uint8)'V', (uint8)'I',
+    (uint8)'N', (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'1'
 };
 
 static const uint8 DoIP_EntityId[6] = { 0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x02U };
@@ -649,7 +649,14 @@ void DoIP_UdpRxIndication(const uint8 *pData, uint16 len,
     PduInfoType info;
 
     (void)pRemoteAddr;
+    if (DoIP_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_RX_INDICATION,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
     if (pData == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_RX_INDICATION,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     info.SduDataPtr = (uint8 *)pData;
@@ -662,7 +669,14 @@ void DoIP_TcpRxIndication(uint8 SockId, const uint8 *pData, uint16 len)
 {
     PduInfoType info;
 
+    if (DoIP_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_RX_INDICATION,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
     if (pData == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_RX_INDICATION,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     info.SduDataPtr = (uint8 *)pData;
@@ -673,7 +687,14 @@ void DoIP_TcpRxIndication(uint8 SockId, const uint8 *pData, uint16 len)
 
 void DoIP_TcpConnState(uint8 SockId, boolean Connected)
 {
-    if ((DoIP_Initialized == FALSE) || (SockId >= DOIP_NUM_CONNECTIONS)) {
+    if (DoIP_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
+    if (SockId >= DOIP_NUM_CONNECTIONS) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_ID);
         return;
     }
     if (Connected == TRUE) {
@@ -692,9 +713,15 @@ Std_ReturnType DoIP_SendDiagResp(PduIdType TxPduId,
 
 Std_ReturnType DoIP_SetPowerMode(uint8 mode)
 {
-    if ((DoIP_Initialized == FALSE) ||
-        ((mode != DOIP_POWER_MODE_NOT_READY) &&
-         (mode != DOIP_POWER_MODE_READY))) {
+    if (DoIP_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((mode != DOIP_POWER_MODE_NOT_READY) &&
+        (mode != DOIP_POWER_MODE_READY)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     DoIP_PowerMode = mode;
@@ -703,7 +730,14 @@ Std_ReturnType DoIP_SetPowerMode(uint8 mode)
 
 Std_ReturnType DoIP_GetPowerMode(uint8 *mode)
 {
-    if ((DoIP_Initialized == FALSE) || (mode == NULL_PTR)) {
+    if (DoIP_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (mode == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DOIP, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *mode = DoIP_PowerMode;

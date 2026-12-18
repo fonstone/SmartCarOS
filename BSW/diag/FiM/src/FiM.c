@@ -89,13 +89,17 @@ static boolean FiM_GetEffectivePermission(uint16 Fid)
 void FiM_Init(void)
 {
     uint16 i;
+    uint16 inhibited = 0U;
 
     for (i = 0U; i < (uint16)FIM_NUM_FUNCTIONS; ++i) {
-        FiM_PermissionCache[i] = TRUE;
         FiM_OverrideActive[i] = FALSE;
         FiM_OverrideValue[i] = TRUE;
+        FiM_PermissionCache[i] = FiM_Evaluate(i);
+        if (FiM_PermissionCache[i] == FALSE) {
+            ++inhibited;
+        }
     }
-    FiM_InhibitedCount = 0U;
+    FiM_InhibitedCount = inhibited;
     FiM_Initialized = TRUE;
 }
 

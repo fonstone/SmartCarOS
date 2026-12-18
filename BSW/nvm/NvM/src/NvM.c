@@ -81,6 +81,7 @@ static uint8 NvM_RamBlock05[2];
 static uint8 NvM_RamBlock06[8];
 static uint8 NvM_RamBlock07[4];
 static uint8 NvM_RamBlock08[8];
+static uint8 NvM_DemEventRam[16][12];
 
 static boolean NvM_Initialized;
 static NvM_BlockRuntimeType NvM_BlockRuntime[BSW_CFG_NVM_MAX_BLOCK];
@@ -139,6 +140,54 @@ const NvM_BlockDescriptorType NvM_BlockConfig[] = {
       NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
     { 8U, 8U, (void *)NvM_RamBlock08, (const void *)NvM_RomBlock08,
       MEMIF_DEVICE_FEE, NVM_CRC_16, 10U, FALSE, TRUE, FALSE, TRUE, TRUE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 9U, 12U, (void *)&NvM_DemEventRam[0][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 10U, 12U, (void *)&NvM_DemEventRam[1][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 11U, 12U, (void *)&NvM_DemEventRam[2][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 12U, 12U, (void *)&NvM_DemEventRam[3][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 13U, 12U, (void *)&NvM_DemEventRam[4][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 14U, 12U, (void *)&NvM_DemEventRam[5][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 15U, 12U, (void *)&NvM_DemEventRam[6][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 16U, 12U, (void *)&NvM_DemEventRam[7][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 17U, 12U, (void *)&NvM_DemEventRam[8][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 18U, 12U, (void *)&NvM_DemEventRam[9][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 19U, 12U, (void *)&NvM_DemEventRam[10][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 20U, 12U, (void *)&NvM_DemEventRam[11][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 21U, 12U, (void *)&NvM_DemEventRam[12][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 22U, 12U, (void *)&NvM_DemEventRam[13][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 23U, 12U, (void *)&NvM_DemEventRam[14][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
+      NVM_REDUNDANCY_NONE, 0U, NULL_PTR },
+    { 24U, 12U, (void *)&NvM_DemEventRam[15][0], NULL_PTR,
+      MEMIF_DEVICE_FEE, NVM_CRC_16, 4U, FALSE, FALSE, FALSE, FALSE, FALSE,
       NVM_REDUNDANCY_NONE, 0U, NULL_PTR }
 };
 

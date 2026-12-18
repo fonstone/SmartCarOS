@@ -119,7 +119,7 @@
 #define BSW_CFG_TCPIP_MAX_SOCKET        16U
 #define BSW_CFG_DOIP_MAX_CONNECTION     4U
 #define BSW_CFG_NVM_MAX_BLOCK           32U
-#define BSW_CFG_NVM_JOB_QUEUE_SIZE      16U
+#define BSW_CFG_NVM_JOB_QUEUE_SIZE      24U
 #define BSW_CFG_FEE_MAX_BLOCK           32U
 #define BSW_CFG_EA_MAX_BLOCK            16U
 #define BSW_CFG_DEM_MAX_EVENT           64U

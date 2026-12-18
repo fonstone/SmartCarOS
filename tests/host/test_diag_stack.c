@@ -279,6 +279,21 @@ static void test_dcm_pending_dtc_doip(void)
     TEST_ASSERT(Dcm_IsResponsePending() == FALSE);
     TEST_ASSERT(Det_GetErrorCount() > errorsBefore);
 
+    /* 超时/未请求时 CompletePending 不得发送无主响应。 */
+    {
+        uint8 stale[3];
+        uint16 staleLen = 0U;
+        uint8 late[2] = { 0x62U, 0xF1U };
+
+        Test_DcmReadResponse(stale, &staleLen);
+        errorsBefore = Det_GetErrorCount();
+        Dcm_CompletePending(late, 2U);
+        Test_DcmReadResponse(resp, &respLen);
+        TEST_ASSERT_EQ(staleLen, respLen);
+        TEST_ASSERT_MEM(stale, resp, staleLen);
+        TEST_ASSERT(Det_GetErrorCount() > errorsBefore);
+    }
+
     /* 0x19 0x04 冻结帧与 0x06 扩展数据。 */
     for (i = 0U; i < 3U; ++i) {
         (void)Dem_ReportErrorStatus(0U, DEM_EVENT_STATUS_FAILED);
@@ -358,6 +373,25 @@ static void test_dcm_pending_dtc_doip(void)
     TEST_ASSERT_EQ(DCM_EXTENDED_SESSION, Dcm_GetActiveSession());
     TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&statsAfter));
     TEST_ASSERT(statsAfter.TxFrames >= (statsBefore.TxFrames + 2UL));
+
+    /* 待处理响应保存 DoIP 源上下文，期间到达的 CAN 请求不得改变响应路由。 */
+    TEST_ASSERT_EQ(E_OK, Dcm_RequestPending(0x22U));
+    req[0] = 0x3EU;
+    req[1] = 0x00U;
+    Test_DcmSend(req, 2U);
+    TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&statsBefore));
+    {
+        uint8 pendingResp[2] = { 0x62U, 0xF1U };
+        Dcm_CompletePending(pendingResp, 2U);
+    }
+    TEST_ASSERT_EQ(E_OK, DoIP_GetStatistics(&statsAfter));
+    TEST_ASSERT(statsAfter.TxFrames > statsBefore.TxFrames);
+    TEST_ASSERT_EQ(E_OK, DoIP_SetPowerMode(DOIP_POWER_MODE_NOT_READY));
+    {
+        uint8 powerMode = DOIP_POWER_MODE_READY;
+        TEST_ASSERT_EQ(E_OK, DoIP_GetPowerMode(&powerMode));
+        TEST_ASSERT_EQ(DOIP_POWER_MODE_NOT_READY, powerMode);
+    }
 
     /* DoIP 规范别名与连接状态回调。 */
     DoIP_TcpConnState(1U, TRUE);
@@ -460,16 +494,28 @@ static void test_dem_lifecycle_freeze_fim_nvm(void)
     Dem_CycleEnd();
     TEST_ASSERT_EQ(E_OK, Dem_GetEventStatus(1U, &status));
     TEST_ASSERT((status & DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE) == 0U);
+    TEST_ASSERT((status & DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE) != 0U);
     for (i = 0U; i < 3U; ++i) {
         (void)Dem_ReportErrorStatus(1U, DEM_EVENT_STATUS_PASSED);
     }
-    for (i = 0U; i < 19U; ++i) {
+    for (i = 0U; i < 20U; ++i) {
         Dem_CycleEnd();
     }
     TEST_ASSERT_EQ(E_OK, Dem_GetEventStatus(1U, &status));
     TEST_ASSERT((status & DEM_STATUS_CONFIRMED_DTC) == 0U);
 
-    /* NvM 掉电恢复：event2 确认状态经 block1 写入并恢复。 */
+    /* FiM 在 Dem 已有确认故障时初始化也必须得到正确抑制计数。 */
+    Det_Init();
+    Dem_Init();
+    FiM_Init();
+    for (i = 0U; i < 3U; ++i) {
+        (void)Dem_ReportErrorStatus(0U, DEM_EVENT_STATUS_FAILED);
+    }
+    FiM_Init();
+    TEST_ASSERT_EQ(E_OK, FiM_GetInhibitedCount(&inhibited));
+    TEST_ASSERT(inhibited >= 1U);
+
+    /* NvM 掉电恢复：event2 状态与冻结帧写入并恢复。 */
     Fee_Init();
     Ea_Init();
     MemIf_Init();
@@ -483,6 +529,8 @@ static void test_dem_lifecycle_freeze_fim_nvm(void)
     for (i = 0U; i < 3U; ++i) {
         (void)Dem_ReportErrorStatus(2U, DEM_EVENT_STATUS_FAILED);
     }
+    TEST_ASSERT_EQ(E_OK, Dem_GetDTCByIndex(2U, &dtc, &status));
+    TEST_ASSERT_EQ(E_OK, Dem_GetFreezeFrameData(dtc, 1U, ff2, &ffLen));
     Dem_MainFunction();
     Dem_MainFunction();
     for (i = 0U; i < 30U; ++i) {
@@ -493,8 +541,30 @@ static void test_dem_lifecycle_freeze_fim_nvm(void)
     for (i = 0U; i < 30U; ++i) {
         NvM_MainFunction();
     }
-    Dem_MainFunction();
+    for (i = 0U; i < 5U; ++i) {
+        Dem_MainFunction();
+    }
     TEST_ASSERT_EQ(E_OK, Dem_GetEventStatus(2U, &status));
+    TEST_ASSERT((status & DEM_STATUS_CONFIRMED_DTC) != 0U);
+    TEST_ASSERT_EQ(E_OK, Dem_GetDTCByIndex(2U, &dtc, &status));
+    TEST_ASSERT_EQ(E_OK, Dem_GetFreezeFrameData(dtc, 1U, ff, &ffLen));
+    TEST_ASSERT_MEM(ff2, ff, 4U);
+
+    /* 恢复尚未完成时先上报的新故障必须保留，并与持久化 DTC 合并。 */
+    Dem_DeInit();
+    Dem_Init();
+    for (i = 0U; i < 3U; ++i) {
+        (void)Dem_ReportErrorStatus(3U, DEM_EVENT_STATUS_FAILED);
+    }
+    for (i = 0U; i < 80U; ++i) {
+        NvM_MainFunction();
+    }
+    for (i = 0U; i < 5U; ++i) {
+        Dem_MainFunction();
+    }
+    TEST_ASSERT_EQ(E_OK, Dem_GetEventStatus(2U, &status));
+    TEST_ASSERT((status & DEM_STATUS_CONFIRMED_DTC) != 0U);
+    TEST_ASSERT_EQ(E_OK, Dem_GetEventStatus(3U, &status));
     TEST_ASSERT((status & DEM_STATUS_CONFIRMED_DTC) != 0U);
 }
 
@@ -559,6 +629,18 @@ static void test_fim_override_dlt_det(void)
     TEST_ASSERT_EQ(E_OK, Dlt_GetStatistics(&stats));
     TEST_ASSERT_EQ(0UL, stats.PendingMessages);
     TEST_ASSERT(stats.OutputFrames >= 1UL);
+
+    /* 32 字节二进制日志与 INT32_MIN 格式化不产生溢出/截断。 */
+    {
+        uint8 binary32[32];
+        for (i = 0U; i < 32U; ++i) {
+            binary32[i] = i;
+        }
+        TEST_ASSERT_EQ(E_OK, Dlt_SendBinary(0x106U, DLT_SEVERITY_INFO,
+                                            binary32, 32U));
+        TEST_ASSERT_EQ(E_OK, Dlt_Log(DLT_SEVERITY_ERROR, 0x107U,
+                                     "min=%d", -2147483647 - 1));
+    }
 
     /* Det 上报同步写入 Dlt 并触发回调。 */
     before = Dlt_GetMessageCount();
