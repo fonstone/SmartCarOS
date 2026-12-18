@@ -150,6 +150,7 @@ Std_ReturnType FiM_SetFunctionPermission(uint16 Fid, boolean Permission)
     FiM_OverrideActive[Fid] = TRUE;
     FiM_OverrideValue[Fid] = Permission;
     FiM_PermissionCache[Fid] = Permission;
+    FiM_EventStatusUpdate(0U, 0U);
     return E_OK;
 }
 
@@ -176,6 +177,41 @@ Std_ReturnType FiM_GetFunctionStatus(uint16 Fid, uint8 *status)
     if (FiM_OverrideActive[Fid] == TRUE) {
         *status |= FIM_STATUS_OVERRIDE_ACTIVE;
     }
+    return E_OK;
+}
+
+void FiM_EventStatusUpdate(Dem_EventIdType EventId, uint8 Status)
+{
+    uint16 i;
+    uint16 inhibited = 0U;
+
+    (void)EventId;
+    (void)Status;
+    if (FiM_Initialized == FALSE) {
+        return;
+    }
+    for (i = 0U; i < (uint16)FIM_NUM_FUNCTIONS; ++i) {
+        FiM_PermissionCache[i] = FiM_GetEffectivePermission(i);
+        if (FiM_PermissionCache[i] == FALSE) {
+            ++inhibited;
+        }
+    }
+    FiM_InhibitedCount = inhibited;
+}
+
+Std_ReturnType FiM_GetInhibitedCount(uint16 *count)
+{
+    if (FiM_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FIM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (count == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FIM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *count = FiM_InhibitedCount;
     return E_OK;
 }
 

@@ -109,11 +109,11 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| Dcm | `BSW/diag/Dcm` | 已实现 |
-| Dem | `BSW/diag/Dem` | 已实现 |
-| FiM | `BSW/diag/FiM` | 已实现 |
-| Dlt | `BSW/diag/Dlt` | 已实现 |
-| J1939Dcm | `BSW/diag/J1939Dcm` | 已实现 |
+| Dcm | `BSW/diag/Dcm` | 已实现（DSL/DSD/DSP、P2/P2*/S3、三级安全访问、0x19 冻结帧/扩展数据、DoIP 响应路由） |
+| Dem | `BSW/diag/Dem` | 已实现（双向去抖、老化/CycleEnd、冻结帧/扩展数据、NvM 恢复、FiM 联动） |
+| FiM | `BSW/diag/FiM` | 已实现（Dem 事件联动、手动覆盖、抑制计数） |
+| Dlt | `BSW/diag/Dlt` | 已实现（级别过滤、文本/数值/二进制日志、环形缓冲、统计、Det 联动） |
+| J1939Dcm | `BSW/diag/J1939Dcm` | 已实现（DM1/DM2 多帧、DM3/DM11、DM12、请求 PGN 解包、周期广播） |
 
 ## O. 存储栈
 
@@ -153,8 +153,9 @@
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（82 文件 0 失败） |
-| 主机测试 | `test_lib.c`、`test_bsw.c`、`test_comm_stack.c`、`test_nm_stack.c` | WSL Linux gcc 运行 52 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（418 文件 0 违规） |
+| 主机测试 | `tests/host/test_*.c`（5 个文件） | WSL Linux gcc 运行 57 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（419 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
+| 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

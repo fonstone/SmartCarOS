@@ -72,12 +72,13 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `tools/build_host.ps1` | 83 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| `tools/build_host.ps1` | 84 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | `tools/check_syntax.ps1` | 82 个 LIB/BSW 源文件，0 失败 |
-| `tools/check_standard.ps1` | 418 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
-| WSL 主机测试 | 52 项全通过（含 ASan/UBSan） |
+| `tools/check_standard.ps1` | 419 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| WSL 主机测试 | 57 项全通过（含 ASan/UBSan） |
 | `tools/check_cortex_m_syntax.ps1` | 98 个 Cortex-M/ISA/SoC 文件，0 失败 |
 | 网络管理规范验收 | Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc 覆盖 M1/M2 状态机、PN/PNC 与网关转发 |
+| 诊断栈规范验收 | Dcm/Dem/FiM/Dlt/Det/J1939Dcm/DoIP 覆盖 N1/N2/N3 会话安全、DTC 生命周期、冻结帧、DoIP 透传与 J1939 DM 报文 |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |
 | 附录 A 实现与验证 | `doc/SmartCarOs-Appendix-A.md`；std/oo 新文件单核+多核配置桩语法检查 0 失败 |

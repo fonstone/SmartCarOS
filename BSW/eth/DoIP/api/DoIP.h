@@ -13,6 +13,7 @@
 #include "Std_Types.h"
 #include "ComStack_Types.h"
 #include "Bsw_Config.h"
+#include "TcpIp.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,7 +22,7 @@ extern "C" {
 /** @brief 连接数量。 */
 #define DOIP_NUM_CONNECTIONS            ((uint8)BSW_CFG_DOIP_MAX_CONNECTION)
 /** @brief VIN 长度。 */
-#define DOIP_VIN_LENGTH                 ((uint8)16U)
+#define DOIP_VIN_LENGTH                 ((uint8)17U)
 /** @brief DoIP 头长度。 */
 #define DOIP_HEADER_LENGTH              ((uint16)8U)
 /** @brief 单帧最大长度（与套接字缓冲一致）。 */
@@ -33,6 +34,8 @@ extern "C" {
 /** @brief DoIP 使用的 SoAd PDU（TCP / UDP）。 */
 #define DOIP_PDU_ID                     ((PduIdType)3U)
 #define DOIP_UDP_PDU_ID                 ((PduIdType)8U)
+/** @brief Dcm 识别 DoIP 请求源的 PDU 基址（基址+连接号）。 */
+#define DOIP_DCM_RX_PDU_BASE            ((PduIdType)0x40U)
 /** @brief 协议版本与反码。 */
 #define DOIP_PROTOCOL_VERSION           ((uint8)0x02U)
 #define DOIP_INVERSE_PROTOCOL_VERSION   ((uint8)0xFDU)
@@ -124,6 +127,20 @@ Std_ReturnType DoIP_Transmit(PduIdType TxPduId, const PduInfoType *PduInfoPtr);
  * @param  PduInfoPtr 完整 DoIP 报文。
  */
 void DoIP_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+
+/** @brief 规范兼容入口：UDP 接收回调。 */
+void DoIP_UdpRxIndication(const uint8 *pData, uint16 len,
+                          const TcpIp_SockAddrType *pRemoteAddr);
+/** @brief 规范兼容入口：TCP 接收回调。 */
+void DoIP_TcpRxIndication(uint8 SockId, const uint8 *pData, uint16 len);
+/** @brief 规范兼容入口：TCP 连接状态回调。 */
+void DoIP_TcpConnState(uint8 SockId, boolean Connected);
+/** @brief 规范兼容入口：发送诊断响应。 */
+Std_ReturnType DoIP_SendDiagResp(PduIdType TxPduId,
+                                 const PduInfoType *PduInfoPtr);
+/** @brief 设置/读取 DoIP 电源模式。 */
+Std_ReturnType DoIP_SetPowerMode(uint8 mode);
+Std_ReturnType DoIP_GetPowerMode(uint8 *mode);
 
 /**
  * @brief  读取车辆公告信息。

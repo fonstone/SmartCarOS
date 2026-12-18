@@ -85,14 +85,15 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 83 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| BSW 全量编译+链接 | 84 个源文件，`build/smartcaros_tests.exe` 链接成功 |
 | 语法扫描 | `tools/check_syntax.ps1`：82 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：418 文件，0 违规 |
+| 编码规范扫描 | `tools/check_standard.ps1`：419 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 52 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 57 项全通过（含 ASan/UBSan） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
 | 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
+| 诊断栈补全 | Dcm UDS 服务/定时/安全、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 |
 
 ## 6. 已知缺口（诚实登记）
 

@@ -29,11 +29,11 @@ typedef struct DoIP_QueueEntryType_tag {
 #define LIB_START_SEC_CONST
 #include "Lib_MemMap.h"
 
-/** @brief VIN：SMARTCAROS000001。 */
+/** @brief VIN：SMARTCAROS0000001（17 字节）。 */
 static const uint8 DoIP_Vin[DOIP_VIN_LENGTH] = {
     (uint8)'S', (uint8)'M', (uint8)'A', (uint8)'R', (uint8)'T', (uint8)'C',
     (uint8)'A', (uint8)'R', (uint8)'O', (uint8)'S', (uint8)'0', (uint8)'0',
-    (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'1'
+    (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'0', (uint8)'1'
 };
 
 static const uint8 DoIP_EntityId[6] = { 0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x02U };
@@ -180,12 +180,12 @@ static void DoIP_BuildVehicleIdentification(uint8 *payload)
     for (i = 0U; i < DOIP_VIN_LENGTH; ++i) {
         payload[i] = DoIP_Vin[i];
     }
-    DoIP_WriteBe16(&payload[16], DOIP_LOGICAL_ADDRESS_ENTITY);
+    DoIP_WriteBe16(&payload[17], DOIP_LOGICAL_ADDRESS_ENTITY);
     for (i = 0U; i < 6U; ++i) {
-        payload[18U + i] = DoIP_EntityId[i];
-        payload[24U + i] = DoIP_GroupId[i];
+        payload[19U + i] = DoIP_EntityId[i];
+        payload[25U + i] = DoIP_GroupId[i];
     }
-    payload[30] = 0x00U;
+    payload[31] = 0x00U;
 }
 
 static Std_ReturnType DoIP_SendVehicleIdentification(uint8 connection)
@@ -193,7 +193,7 @@ static Std_ReturnType DoIP_SendVehicleIdentification(uint8 connection)
     ++DoIP_Statistics.VehicleIdentifications;
     DoIP_BuildVehicleIdentification(DoIP_PayloadBuffer);
     return DoIP_SendFrame(connection, DOIP_PT_VEHICLE_ANNOUNCEMENT,
-                          DoIP_PayloadBuffer, 31U);
+                          DoIP_PayloadBuffer, 32U);
 }
 
 static Std_ReturnType DoIP_SendRoutingActivationResponse(uint8 connection,
@@ -369,7 +369,8 @@ static void DoIP_HandleDiagnostic(uint8 connection, const uint8 *payload,
     udsInfo.SduDataPtr = (uint8 *)&payload[4];
     udsInfo.SduMetaDataPtr = NULL_PTR;
     udsInfo.SduLength = (PduLengthType)(payloadLength - 4U);
-    Dcm_RxIndication(0U, &udsInfo);
+    Dcm_RxIndication((PduIdType)(DOIP_DCM_RX_PDU_BASE + (PduIdType)connection),
+                     &udsInfo);
 }
 
 void DoIP_Init(void)
@@ -639,7 +640,74 @@ Std_ReturnType DoIP_SendVehicleAnnouncement(void)
     DoIP_BuildVehicleIdentification(DoIP_PayloadBuffer);
     return DoIP_SendFrameOn((uint8)DOIP_UDP_PDU_ID, TRUE,
                             DOIP_PT_VEHICLE_ANNOUNCEMENT, DoIP_PayloadBuffer,
-                            31U);
+                            32U);
+}
+
+void DoIP_UdpRxIndication(const uint8 *pData, uint16 len,
+                          const TcpIp_SockAddrType *pRemoteAddr)
+{
+    PduInfoType info;
+
+    (void)pRemoteAddr;
+    if (pData == NULL_PTR) {
+        return;
+    }
+    info.SduDataPtr = (uint8 *)pData;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = len;
+    DoIP_RxIndication(DOIP_UDP_PDU_ID, &info);
+}
+
+void DoIP_TcpRxIndication(uint8 SockId, const uint8 *pData, uint16 len)
+{
+    PduInfoType info;
+
+    if (pData == NULL_PTR) {
+        return;
+    }
+    info.SduDataPtr = (uint8 *)pData;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = len;
+    DoIP_RxIndication((PduIdType)SockId, &info);
+}
+
+void DoIP_TcpConnState(uint8 SockId, boolean Connected)
+{
+    if ((DoIP_Initialized == FALSE) || (SockId >= DOIP_NUM_CONNECTIONS)) {
+        return;
+    }
+    if (Connected == TRUE) {
+        DoIP_Connections[SockId].State = DOIP_CONNECTION_STATE_ACTIVE;
+        DoIP_Connections[SockId].InactivityTimer = 0UL;
+    } else {
+        DoIP_CloseConnection(&DoIP_Connections[SockId]);
+    }
+}
+
+Std_ReturnType DoIP_SendDiagResp(PduIdType TxPduId,
+                                 const PduInfoType *PduInfoPtr)
+{
+    return DoIP_Transmit(TxPduId, PduInfoPtr);
+}
+
+Std_ReturnType DoIP_SetPowerMode(uint8 mode)
+{
+    if ((DoIP_Initialized == FALSE) ||
+        ((mode != DOIP_POWER_MODE_NOT_READY) &&
+         (mode != DOIP_POWER_MODE_READY))) {
+        return E_NOT_OK;
+    }
+    DoIP_PowerMode = mode;
+    return E_OK;
+}
+
+Std_ReturnType DoIP_GetPowerMode(uint8 *mode)
+{
+    if ((DoIP_Initialized == FALSE) || (mode == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    *mode = DoIP_PowerMode;
+    return E_OK;
 }
 
 Std_ReturnType DoIP_SetInactivityTimeout(uint32 cycles)

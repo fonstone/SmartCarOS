@@ -4,6 +4,7 @@
  */
 
 #include "Det.h"
+#include "Dlt.h"
 
 #define DET_LOG_SIZE   ((uint8)16U)
 
@@ -99,6 +100,13 @@ Std_ReturnType Det_ReportError(uint16 ModuleId, uint8 InstanceId,
 
     if (Det_Callback != NULL_PTR) {
         Det_Callback(ModuleId, InstanceId, ApiId, ErrorId);
+    }
+
+    if (Dlt_IsInitialized() == TRUE) {
+        (void)Dlt_Log(DLT_SEVERITY_ERROR, ModuleId,
+                      "Det M=%u I=%u A=%u E=%u",
+                      (unsigned int)ModuleId, (unsigned int)InstanceId,
+                      (unsigned int)ApiId, (unsigned int)ErrorId);
     }
 
     return E_OK;

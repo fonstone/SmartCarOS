@@ -4,29 +4,44 @@
  */
 
 #include "Dem.h"
+#include "FiM.h"
 #include "Det.h"
 
-#define DEM_DEBOUNCE_UP_THRESHOLD   ((uint8)3U)
-#define DEM_AGING_THRESHOLD         ((uint8)20U)
+#define DEM_DEFAULT_DEBOUNCE_STEP   ((uint16)1U)
+#define DEM_DEFAULT_DEBOUNCE_MAX    ((uint16)3U)
+#define DEM_DEFAULT_DEBOUNCE_MIN    ((uint16)0U)
+#define DEM_DEFAULT_AGING_CYCLE     ((uint8)20U)
 #define DEM_STATUS_INITIAL          ((uint8)(DEM_STATUS_TEST_NOT_COMPLETED_SINCE_LAST_CLEAR | \
                                              DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE))
 #define DEM_STATUS_FAILURE_MASK     ((uint8)0xAFU)
 #define DEM_DTC_ALL                 ((uint32)0xFFFFFFFFUL)
 #define DEM_NVM_MAGIC               ((uint32)0x44454D31UL) /* 'DEM1' */
+#define DEM_DEFAULT_EVENT(dtc) \
+    { (dtc), 1U, DEM_DEFAULT_DEBOUNCE_STEP, DEM_DEFAULT_DEBOUNCE_MAX, \
+      DEM_DEFAULT_DEBOUNCE_MIN, DEM_DEFAULT_AGING_CYCLE, TRUE, 1U, 1U }
 
 /** @brief 单个事件运行时状态。 */
 typedef struct Dem_EventType_tag {
     uint8   status;                          /**< UDS DTC 状态字节。 */
-    uint8   debounceCounter;                 /**< 去抖计数（0..3）。 */
+    sint16   debounceCounter;                 /**< 去抖计数（0..debounceMax）。 */
     uint8   failureCount;                    /**< 累计失败次数。 */
     uint8   agingCounter;                    /**< 老化计数。 */
+    uint32  failureTime;                     /**< 最近确认故障时间戳。 */
     uint8   freezeFrame[DEM_FREEZE_FRAME_SIZE];
     boolean freezeFrameValid;
 } Dem_EventType;
 
-/** @brief 事件到 DTC 的静态映射。 */
+/** @brief 事件配置（DTC、去抖、老化、冻结帧与扩展数据）。 */
 typedef struct Dem_EventConfigType_tag {
     uint32 dtc;
+    uint8  eventPriority;
+    uint16 debounceStep;
+    uint16 debounceMax;
+    uint16 debounceMin;
+    uint8  agingCycle;
+    boolean supportFreezeFrame;
+    uint8  freezeFrameNum;
+    uint8  extendedDataNum;
 } Dem_EventConfigType;
 
 /**
@@ -50,10 +65,14 @@ extern Std_ReturnType NvM_WriteBlock(uint16 blockId, const void *data);
 
 /** @brief 16 个事件与 DTC 的映射表。 */
 static const Dem_EventConfigType Dem_EventConfig[DEM_NUM_EVENTS] = {
-    { 0x0A0101UL }, { 0x0A0202UL }, { 0x0A0303UL }, { 0x0A0404UL },
-    { 0x0B0101UL }, { 0x0B0202UL }, { 0x0C0101UL }, { 0x0C0202UL },
-    { 0x100101UL }, { 0x100202UL }, { 0x200101UL }, { 0x200202UL },
-    { 0x300101UL }, { 0x300202UL }, { 0x400101UL }, { 0x400202UL }
+    DEM_DEFAULT_EVENT(0x0A0101UL), DEM_DEFAULT_EVENT(0x0A0202UL),
+    DEM_DEFAULT_EVENT(0x0A0303UL), DEM_DEFAULT_EVENT(0x0A0404UL),
+    DEM_DEFAULT_EVENT(0x0B0101UL), DEM_DEFAULT_EVENT(0x0B0202UL),
+    DEM_DEFAULT_EVENT(0x0C0101UL), DEM_DEFAULT_EVENT(0x0C0202UL),
+    DEM_DEFAULT_EVENT(0x100101UL), DEM_DEFAULT_EVENT(0x100202UL),
+    DEM_DEFAULT_EVENT(0x200101UL), DEM_DEFAULT_EVENT(0x200202UL),
+    DEM_DEFAULT_EVENT(0x300101UL), DEM_DEFAULT_EVENT(0x300202UL),
+    DEM_DEFAULT_EVENT(0x400101UL), DEM_DEFAULT_EVENT(0x400202UL)
 };
 
 #define LIB_STOP_SEC_CONST
@@ -101,9 +120,10 @@ static void Dem_ClearEvent(Dem_EventType *event)
     uint8 i;
 
     event->status = DEM_STATUS_INITIAL;
-    event->debounceCounter = 0U;
+    event->debounceCounter = 0;
     event->failureCount = 0U;
     event->agingCounter = 0U;
+    event->failureTime = 0UL;
     event->freezeFrameValid = FALSE;
     for (i = 0U; i < DEM_FREEZE_FRAME_SIZE; ++i) {
         event->freezeFrame[i] = 0U;
@@ -113,13 +133,23 @@ static void Dem_ClearEvent(Dem_EventType *event)
 /**
  * @brief  按去抖结果推进事件状态机。
  */
-static void Dem_ProcessResult(Dem_EventType *event, boolean failed)
+static void Dem_ProcessResult(Dem_EventType *event, uint16 eventId,
+                              boolean failed)
 {
+    const Dem_EventConfigType *cfg = &Dem_EventConfig[eventId];
     uint8 oldStatus = event->status;
+    sint16 step = (sint16)cfg->debounceStep;
+
+    if (step <= 0) {
+        step = 1;
+    }
 
     if (failed == TRUE) {
-        if (event->debounceCounter < DEM_DEBOUNCE_UP_THRESHOLD) {
-            ++event->debounceCounter;
+        if (event->debounceCounter < (sint16)cfg->debounceMax) {
+            event->debounceCounter = (sint16)(event->debounceCounter + step);
+            if (event->debounceCounter > (sint16)cfg->debounceMax) {
+                event->debounceCounter = (sint16)cfg->debounceMax;
+            }
         }
 
         /* 测试已完成：清未完成位，首次失败立即置 pending。 */
@@ -127,7 +157,7 @@ static void Dem_ProcessResult(Dem_EventType *event, boolean failed)
         event->status &= (uint8)(~DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE);
         event->status |= DEM_STATUS_PENDING_DTC;
 
-        if (event->debounceCounter >= DEM_DEBOUNCE_UP_THRESHOLD) {
+        if (event->debounceCounter >= (sint16)cfg->debounceMax) {
             event->status |= DEM_STATUS_TEST_FAILED;
             event->status |= DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE;
             event->status |= DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR;
@@ -135,11 +165,14 @@ static void Dem_ProcessResult(Dem_EventType *event, boolean failed)
             if ((event->status & DEM_STATUS_CONFIRMED_DTC) == 0U) {
                 event->status |= DEM_STATUS_CONFIRMED_DTC;
                 event->status |= DEM_STATUS_WARNING_INDICATOR_REQUESTED;
-                event->freezeFrame[0] = event->debounceCounter;
-                event->freezeFrame[1] = event->failureCount;
-                event->freezeFrame[2] = (uint8)(Dem_TimeStamp & 0xFFU);
-                event->freezeFrame[3] = event->status;
-                event->freezeFrameValid = TRUE;
+                if (cfg->supportFreezeFrame == TRUE) {
+                    event->freezeFrame[0] = (uint8)event->debounceCounter;
+                    event->freezeFrame[1] = event->failureCount;
+                    event->freezeFrame[2] = (uint8)(Dem_TimeStamp & 0xFFU);
+                    event->freezeFrame[3] = event->status;
+                    event->freezeFrameValid = TRUE;
+                    event->failureTime = Dem_TimeStamp;
+                }
             }
 
             if (event->failureCount < 0xFFU) {
@@ -148,20 +181,24 @@ static void Dem_ProcessResult(Dem_EventType *event, boolean failed)
             event->agingCounter = 0U;
         }
     } else {
-        if (event->debounceCounter > 0U) {
-            --event->debounceCounter;
+        if (event->debounceCounter > (sint16)cfg->debounceMin) {
+            if (event->debounceCounter > step) {
+                event->debounceCounter = (sint16)(event->debounceCounter - step);
+            } else {
+                event->debounceCounter = (sint16)cfg->debounceMin;
+            }
         }
 
-        event->status &= (uint8)(~DEM_STATUS_TEST_FAILED);
         event->status &= (uint8)(~DEM_STATUS_TEST_NOT_COMPLETED_SINCE_LAST_CLEAR);
         event->status &= (uint8)(~DEM_STATUS_TEST_NOT_COMPLETED_THIS_OPERATION_CYCLE);
 
-        if (event->debounceCounter == 0U) {
+        if (event->debounceCounter <= (sint16)cfg->debounceMin) {
+            event->status &= (uint8)(~DEM_STATUS_TEST_FAILED);
             if ((event->status & DEM_STATUS_CONFIRMED_DTC) != 0U) {
-                if (event->agingCounter < DEM_AGING_THRESHOLD) {
+                if (event->agingCounter < cfg->agingCycle) {
                     ++event->agingCounter;
                 }
-                if (event->agingCounter >= DEM_AGING_THRESHOLD) {
+                if (event->agingCounter >= cfg->agingCycle) {
                     event->status &= (uint8)(~DEM_STATUS_CONFIRMED_DTC);
                     event->status &= (uint8)(~DEM_STATUS_PENDING_DTC);
                     event->status &= (uint8)(~DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR);
@@ -170,12 +207,15 @@ static void Dem_ProcessResult(Dem_EventType *event, boolean failed)
                     event->failureCount = 0U;
                     event->freezeFrameValid = FALSE;
                 }
+            } else {
+                event->status &= (uint8)(~DEM_STATUS_PENDING_DTC);
             }
         }
     }
 
     if (event->status != oldStatus) {
         Dem_Dirty = TRUE;
+        FiM_EventStatusUpdate((Dem_EventIdType)eventId, event->status);
     }
 }
 
@@ -328,7 +368,7 @@ Std_ReturnType Dem_ReportErrorStatus(uint16 EventId, uint8 EventStatus)
     failed = ((EventStatus == DEM_EVENT_STATUS_FAILED) ||
               (EventStatus == DEM_EVENT_STATUS_PREFAILED)) ? TRUE : FALSE;
 
-    Dem_ProcessResult(&Dem_Events[EventId], failed);
+    Dem_ProcessResult(&Dem_Events[EventId], EventId, failed);
     return E_OK;
 }
 
@@ -405,21 +445,71 @@ Std_ReturnType Dem_ClearDTC(uint32 dtc)
     if (dtc == DEM_DTC_ALL) {
         for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
             Dem_ClearEvent(&Dem_Events[i]);
+            FiM_EventStatusUpdate((Dem_EventIdType)i, Dem_Events[i].status);
         }
         found = TRUE;
     } else if (Dem_FindDtc(dtc, &index) == TRUE) {
         Dem_ClearEvent(&Dem_Events[index]);
+        FiM_EventStatusUpdate((Dem_EventIdType)index, Dem_Events[index].status);
         found = TRUE;
     } else {
         found = FALSE;
     }
 
     if (found == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DEM, BSW_API_SET_MODE, BSW_E_PARAM_ID);
         return E_NOT_OK;
     }
 
     Dem_Dirty = TRUE;
     return E_OK;
+}
+
+Std_ReturnType Dem_ClearDtc(uint32 dtc)
+{
+    return Dem_ClearDTC(dtc);
+}
+
+void Dem_CycleEnd(void)
+{
+    uint8 i;
+    uint8 oldStatus;
+    uint8 status;
+
+    if (Dem_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DEM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
+
+    for (i = 0U; i < DEM_NUM_EVENTS; ++i) {
+        Dem_EventType *event = &Dem_Events[i];
+        const Dem_EventConfigType *cfg = &Dem_EventConfig[i];
+
+        oldStatus = event->status;
+        status = (uint8)(event->status &
+                         (uint8)(~DEM_STATUS_TEST_FAILED_THIS_OPERATION_CYCLE));
+        if (((status & DEM_STATUS_CONFIRMED_DTC) != 0U) &&
+            ((status & DEM_STATUS_TEST_FAILED) == 0U)) {
+            if (event->agingCounter < cfg->agingCycle) {
+                ++event->agingCounter;
+            }
+            if (event->agingCounter >= cfg->agingCycle) {
+                status &= (uint8)(~DEM_STATUS_CONFIRMED_DTC);
+                status &= (uint8)(~DEM_STATUS_PENDING_DTC);
+                status &= (uint8)(~DEM_STATUS_TEST_FAILED_SINCE_LAST_CLEAR);
+                status &= (uint8)(~DEM_STATUS_WARNING_INDICATOR_REQUESTED);
+                event->agingCounter = 0U;
+                event->failureCount = 0U;
+                event->freezeFrameValid = FALSE;
+            }
+        }
+        event->status = status;
+        if (event->status != oldStatus) {
+            Dem_Dirty = TRUE;
+            FiM_EventStatusUpdate((Dem_EventIdType)i, event->status);
+        }
+    }
 }
 
 Std_ReturnType Dem_GetDTCStatus(uint32 dtc, uint8 *status)
@@ -468,6 +558,58 @@ Std_ReturnType Dem_GetFreezeFrame(uint16 EventId, uint8 *buffer, uint8 length)
     for (i = 0U; i < DEM_FREEZE_FRAME_SIZE; ++i) {
         buffer[i] = event->freezeFrame[i];
     }
+    return E_OK;
+}
+
+Std_ReturnType Dem_GetFreezeFrameData(uint32 DtcCode, uint8 FrameNum,
+                                      uint8 *pData, uint16 *pDataLen)
+{
+    uint8 index;
+    uint8 i;
+    Dem_EventType *event;
+
+    if ((Dem_Initialized == FALSE) || (pData == NULL_PTR) ||
+        (pDataLen == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DEM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((Dem_FindDtc(DtcCode, &index) == FALSE) ||
+        (FrameNum > Dem_EventConfig[index].freezeFrameNum)) {
+        return E_NOT_OK;
+    }
+    event = &Dem_Events[index];
+    if (event->freezeFrameValid == FALSE) {
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < DEM_FREEZE_FRAME_SIZE; ++i) {
+        pData[i] = event->freezeFrame[i];
+    }
+    *pDataLen = (uint16)DEM_FREEZE_FRAME_SIZE;
+    return E_OK;
+}
+
+Std_ReturnType Dem_GetExtendedData(uint32 DtcCode, uint8 *pData,
+                                   uint8 *pDataLen)
+{
+    uint8 index;
+    Dem_EventType *event;
+
+    if ((Dem_Initialized == FALSE) || (pData == NULL_PTR) ||
+        (pDataLen == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DEM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (Dem_FindDtc(DtcCode, &index) == FALSE) {
+        return E_NOT_OK;
+    }
+    event = &Dem_Events[index];
+    pData[0] = event->failureCount;
+    pData[1] = event->agingCounter;
+    pData[2] = (uint8)(event->failureTime & 0xFFU);
+    pData[3] = event->status;
+    *pDataLen = 4U;
     return E_OK;
 }
 

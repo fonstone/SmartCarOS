@@ -7,6 +7,7 @@
 #include "PduR.h"
 #include "ComM.h"
 #include "Dem.h"
+#include "DoIP.h"
 #include "Det.h"
 
 /* Vbl 提供的 Flash 编程接口（由存储/引导模块实现）。 */
@@ -56,11 +57,15 @@ static const uint8 Dcm_DefaultSparePart[10] = {
 
 static uint8   Dcm_RequestBuffer[DCM_MAX_REQUEST_LENGTH];
 static uint8   Dcm_TxBuffer[DCM_MAX_RESPONSE_LENGTH];
+static uint8   Dcm_LastResponse[DCM_MAX_RESPONSE_LENGTH];
+static uint16  Dcm_LastResponseLength;
 static uint8   Dcm_PendingNrc[3];
 static uint16  Dcm_TxLength;
 static uint8   Dcm_PendingSid;
 static boolean Dcm_TxPending;
 static boolean Dcm_PendingNrcSent;
+static boolean Dcm_ServicePending;
+static PduIdType Dcm_RequestSource;
 static uint32  Dcm_P2Timer;
 static uint32  Dcm_P2StarTimer;
 static Dcm_DidType Dcm_Dids[DCM_NUM_DIDS];
@@ -176,11 +181,31 @@ static uint32 Dcm_ComputeKey(uint8 level, uint32 seed)
     if (level == DCM_SECURITY_LEVEL_1) {
         return seed ^ 0x5A5A5A5AUL;
     }
-    return seed ^ 0xA5A5A5A5UL;
+    if (level == DCM_SECURITY_LEVEL_2) {
+        return seed ^ 0xA5A5A5A5UL;
+    }
+    return seed ^ 0x3C3C3C3CUL;
 }
 
 /**
- * @brief  通过 PduR 发送一帧诊断响应。
+ * @brief  保存最近响应并更新长度（供追踪/测试）。
+ */
+static void Dcm_SaveLastResponse(const uint8 *buffer, uint16 length)
+{
+    uint16 i;
+    uint16 copyLength = length;
+
+    if (copyLength > DCM_MAX_RESPONSE_LENGTH) {
+        copyLength = DCM_MAX_RESPONSE_LENGTH;
+    }
+    for (i = 0U; i < copyLength; ++i) {
+        Dcm_LastResponse[i] = buffer[i];
+    }
+    Dcm_LastResponseLength = copyLength;
+}
+
+/**
+ * @brief  通过 PduR 或 DoIP 发送一帧诊断响应。
  */
 static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length)
 {
@@ -189,6 +214,10 @@ static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length)
     info.SduDataPtr = buffer;
     info.SduMetaDataPtr = NULL_PTR;
     info.SduLength = length;
+    if (Dcm_RequestSource >= DOIP_DCM_RX_PDU_BASE) {
+        return DoIP_Transmit((PduIdType)(Dcm_RequestSource -
+                                         DOIP_DCM_RX_PDU_BASE), &info);
+    }
     return PduR_DcmTransmit(DCM_TX_PDU_ID, &info);
 }
 
@@ -197,11 +226,13 @@ static Std_ReturnType Dcm_TransmitBuffer(uint8 *buffer, uint16 length)
  */
 static void Dcm_StartResponse(uint16 length, uint8 sid)
 {
+    Dcm_SaveLastResponse(Dcm_TxBuffer, length);
     Dcm_TxLength = length;
     Dcm_PendingSid = sid;
     Dcm_P2Timer = 0U;
     Dcm_P2StarTimer = 0U;
     Dcm_PendingNrcSent = FALSE;
+    Dcm_ServicePending = FALSE;
 
     if (Dcm_TransmitBuffer(Dcm_TxBuffer, length) == E_OK) {
         Dcm_TxPending = FALSE;
@@ -290,7 +321,8 @@ static void Dcm_HandleSessionControl(const uint8 *data, uint16 length)
 
     if ((session != DCM_DEFAULT_SESSION) &&
         (session != DCM_PROGRAMMING_SESSION) &&
-        (session != DCM_EXTENDED_SESSION)) {
+        (session != DCM_EXTENDED_SESSION) &&
+        (session != DCM_SAFETY_SYSTEM_SESSION)) {
         Dcm_SendNegative(DCM_SID_DIAGNOSTIC_SESSION_CONTROL,
                          DCM_NRC_SUBFUNCTION_NOT_SUPPORTED);
         return;
@@ -326,7 +358,7 @@ static void Dcm_HandleEcuReset(const uint8 *data, uint16 length)
     }
 
     subfunction = (uint8)(data[1] & 0x7FU);
-    if ((subfunction < 0x01U) || (subfunction > 0x03U)) {
+    if ((subfunction < 0x01U) || (subfunction > 0x04U)) {
         Dcm_SendNegative(DCM_SID_ECU_RESET, DCM_NRC_SUBFUNCTION_NOT_SUPPORTED);
         return;
     }
@@ -396,6 +428,72 @@ static void Dcm_HandleReadDtcInformation(const uint8 *data, uint16 length)
         }
 
         Dcm_StartResponse(index, DCM_SID_READ_DTC_INFORMATION);
+    } else if ((subfunction == 0x04U) || (subfunction == 0x06U)) {
+        uint32 requestDtc;
+        uint8 record;
+        uint8 frameData[8];
+        uint16 dataLen = 0U;
+
+        if (length < 6U) {
+            Dcm_SendNegative(DCM_SID_READ_DTC_INFORMATION,
+                             DCM_NRC_INCORRECT_MESSAGE_LENGTH);
+            return;
+        }
+        requestDtc = ((uint32)data[2] << 16U) |
+                     ((uint32)data[3] << 8U) | (uint32)data[4];
+        record = data[5];
+        if ((record != 0x01U) ||
+            (Dem_GetDTCStatus(requestDtc, &status) != E_OK)) {
+            Dcm_SendNegative(DCM_SID_READ_DTC_INFORMATION,
+                             DCM_NRC_REQUEST_OUT_OF_RANGE);
+            return;
+        }
+        if (subfunction == 0x04U) {
+            if (Dem_GetFreezeFrameData(requestDtc, record, frameData,
+                                       &dataLen) != E_OK) {
+                Dcm_SendNegative(DCM_SID_READ_DTC_INFORMATION,
+                                 DCM_NRC_REQUEST_OUT_OF_RANGE);
+                return;
+            }
+            Dcm_TxBuffer[0] = (uint8)(DCM_SID_READ_DTC_INFORMATION + 0x40U);
+            Dcm_TxBuffer[1] = subfunction;
+            Dcm_TxBuffer[2] = data[2];
+            Dcm_TxBuffer[3] = data[3];
+            Dcm_TxBuffer[4] = data[4];
+            Dcm_TxBuffer[5] = status;
+            Dcm_TxBuffer[6] = record;
+            Dcm_TxBuffer[7] = 0x01U;
+            Dcm_TxBuffer[8] = 0xF1U;
+            Dcm_TxBuffer[9] = 0x00U;
+            Dcm_TxBuffer[10] = (uint8)((dataLen >> 8U) & 0xFFU);
+            Dcm_TxBuffer[11] = (uint8)(dataLen & 0xFFU);
+            for (i = 0U; i < dataLen; ++i) {
+                Dcm_TxBuffer[12U + i] = frameData[i];
+            }
+            Dcm_StartResponse((uint16)(12U + dataLen),
+                              DCM_SID_READ_DTC_INFORMATION);
+        } else {
+            uint8 extLen = 0U;
+
+            if (Dem_GetExtendedData(requestDtc, frameData, &extLen) != E_OK) {
+                Dcm_SendNegative(DCM_SID_READ_DTC_INFORMATION,
+                                 DCM_NRC_REQUEST_OUT_OF_RANGE);
+                return;
+            }
+            Dcm_TxBuffer[0] = (uint8)(DCM_SID_READ_DTC_INFORMATION + 0x40U);
+            Dcm_TxBuffer[1] = subfunction;
+            Dcm_TxBuffer[2] = data[2];
+            Dcm_TxBuffer[3] = data[3];
+            Dcm_TxBuffer[4] = data[4];
+            Dcm_TxBuffer[5] = status;
+            Dcm_TxBuffer[6] = record;
+            Dcm_TxBuffer[7] = extLen;
+            for (i = 0U; i < extLen; ++i) {
+                Dcm_TxBuffer[8U + i] = frameData[i];
+            }
+            Dcm_StartResponse((uint16)(8U + extLen),
+                              DCM_SID_READ_DTC_INFORMATION);
+        }
     } else {
         Dcm_SendNegative(DCM_SID_READ_DTC_INFORMATION,
                          DCM_NRC_SUBFUNCTION_NOT_SUPPORTED);
@@ -453,9 +551,15 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
 
     subfunction = data[1];
 
-    if ((subfunction == 0x01U) || (subfunction == 0x03U)) {
-        level = (subfunction == 0x01U) ? DCM_SECURITY_LEVEL_1
-                                       : DCM_SECURITY_LEVEL_2;
+    if ((subfunction == 0x01U) || (subfunction == 0x03U) ||
+        (subfunction == 0x05U)) {
+        if (subfunction == 0x01U) {
+            level = DCM_SECURITY_LEVEL_1;
+        } else if (subfunction == 0x03U) {
+            level = DCM_SECURITY_LEVEL_2;
+        } else {
+            level = DCM_SECURITY_LEVEL_3;
+        }
         Dcm_Seed = Dcm_GenerateSeed();
         Dcm_SeedLevel = level;
 
@@ -466,9 +570,15 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
         return;
     }
 
-    if ((subfunction == 0x02U) || (subfunction == 0x04U)) {
-        level = (subfunction == 0x02U) ? DCM_SECURITY_LEVEL_1
-                                       : DCM_SECURITY_LEVEL_2;
+    if ((subfunction == 0x02U) || (subfunction == 0x04U) ||
+        (subfunction == 0x06U)) {
+        if (subfunction == 0x02U) {
+            level = DCM_SECURITY_LEVEL_1;
+        } else if (subfunction == 0x04U) {
+            level = DCM_SECURITY_LEVEL_2;
+        } else {
+            level = DCM_SECURITY_LEVEL_3;
+        }
         if (length < 6U) {
             Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
                              DCM_NRC_INCORRECT_MESSAGE_LENGTH);
@@ -476,7 +586,7 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
         }
         if (Dcm_SeedLevel != level) {
             Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                             DCM_NRC_SECURITY_ACCESS_DENIED);
+                             DCM_NRC_REQUEST_SEQUENCE_ERROR);
             return;
         }
 
@@ -484,8 +594,9 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
         expected = Dcm_ComputeKey(level, Dcm_Seed);
         if (key != expected) {
             Dcm_SeedLevel = 0U;
+            Dcm_Seed = 0UL;
             Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                             DCM_NRC_SECURITY_ACCESS_DENIED);
+                             DCM_NRC_INVALID_KEY);
             return;
         }
 
@@ -519,6 +630,13 @@ static void Dcm_HandleWriteDataByIdentifier(const uint8 *data, uint16 length)
         return;
     }
 
+    did = (uint16)(((uint16)data[1] << 8) | (uint16)data[2]);
+    entry = Dcm_FindDid(did);
+    if ((entry == NULL_PTR) || (entry->writable == FALSE)) {
+        Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
+                         DCM_NRC_REQUEST_OUT_OF_RANGE);
+        return;
+    }
     if ((Dcm_ActiveSession != DCM_EXTENDED_SESSION) &&
         (Dcm_ActiveSession != DCM_PROGRAMMING_SESSION)) {
         Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
@@ -528,14 +646,6 @@ static void Dcm_HandleWriteDataByIdentifier(const uint8 *data, uint16 length)
     if (Dcm_SecurityLevel < DCM_SECURITY_LEVEL_1) {
         Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
                          DCM_NRC_SECURITY_ACCESS_DENIED);
-        return;
-    }
-
-    did = (uint16)(((uint16)data[1] << 8) | (uint16)data[2]);
-    entry = Dcm_FindDid(did);
-    if ((entry == NULL_PTR) || (entry->writable == FALSE)) {
-        Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
-                         DCM_NRC_REQUEST_OUT_OF_RANGE);
         return;
     }
 
@@ -944,6 +1054,7 @@ void Dcm_Init(void)
 {
     uint8 i;
     uint8 j;
+    uint16 k;
 
     Dcm_Initialized = FALSE;
 
@@ -982,9 +1093,16 @@ void Dcm_Init(void)
 
     Dcm_TxPending = FALSE;
     Dcm_PendingNrcSent = FALSE;
+    Dcm_ServicePending = FALSE;
+    Dcm_RequestSource = 0U;
     Dcm_P2Timer = 0U;
     Dcm_P2StarTimer = 0U;
     Dcm_PendingSid = 0U;
+    Dcm_TxLength = 0U;
+    Dcm_LastResponseLength = 0U;
+    for (k = 0U; k < DCM_MAX_RESPONSE_LENGTH; ++k) {
+        Dcm_LastResponse[k] = 0U;
+    }
     Dcm_ResetRequested = FALSE;
     Dcm_ComMRequested = FALSE;
     Dcm_SeedState = 0x12345678UL;
@@ -998,6 +1116,9 @@ void Dcm_DeInit(void)
 {
     Dcm_Initialized = FALSE;
     Dcm_TxPending = FALSE;
+    Dcm_PendingNrcSent = FALSE;
+    Dcm_ServicePending = FALSE;
+    Dcm_LastResponseLength = 0U;
     Dcm_ResetState();
 }
 
@@ -1009,8 +1130,32 @@ void Dcm_MainFunction(void)
         return;
     }
 
-    /* P2/P2*：响应发送失败时重试，超过 P2 发送 0x78，超过 P2* 放弃。 */
-    if (Dcm_TxPending == TRUE) {
+    /* 服务待处理：P2 到点发送 0x78，P2* 超时放弃并上报内部错误。 */
+    if (Dcm_ServicePending == TRUE) {
+        if (Dcm_PendingNrcSent == FALSE) {
+            Dcm_P2Timer += period;
+            if (Dcm_P2Timer >= DCM_P2_TIMEOUT_MS) {
+                Dcm_PendingNrc[0] = DCM_SID_NEGATIVE_RESPONSE;
+                Dcm_PendingNrc[1] = Dcm_PendingSid;
+                Dcm_PendingNrc[2] = DCM_NRC_RESPONSE_PENDING;
+                Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
+                (void)Dcm_TransmitBuffer(Dcm_PendingNrc, 3U);
+                Dcm_PendingNrcSent = TRUE;
+                Dcm_P2StarTimer = 0U;
+            }
+        } else {
+            Dcm_P2StarTimer += period;
+            if (Dcm_P2StarTimer >= DCM_P2_STAR_TIMEOUT_MS) {
+                Dcm_ServicePending = FALSE;
+                Dcm_PendingNrcSent = FALSE;
+                Dcm_P2Timer = 0U;
+                Dcm_P2StarTimer = 0U;
+                BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_MAIN_FUNCTION,
+                               BSW_E_INTERNAL);
+            }
+        }
+    } else if (Dcm_TxPending == TRUE) {
+        /* P2/P2*：响应发送失败时重试，超过 P2 发送 0x78，超过 P2* 放弃。 */
         Dcm_P2Timer += period;
 
         if (Dcm_TransmitBuffer(Dcm_TxBuffer, Dcm_TxLength) == E_OK) {
@@ -1019,10 +1164,11 @@ void Dcm_MainFunction(void)
             Dcm_P2Timer = 0U;
             Dcm_P2StarTimer = 0U;
         } else if (Dcm_PendingNrcSent == FALSE) {
-            if (Dcm_P2Timer > DCM_P2_TIMEOUT_MS) {
+            if (Dcm_P2Timer >= DCM_P2_TIMEOUT_MS) {
                 Dcm_PendingNrc[0] = DCM_SID_NEGATIVE_RESPONSE;
                 Dcm_PendingNrc[1] = Dcm_PendingSid;
                 Dcm_PendingNrc[2] = DCM_NRC_RESPONSE_PENDING;
+                Dcm_SaveLastResponse(Dcm_PendingNrc, 3U);
                 if (Dcm_TransmitBuffer(Dcm_PendingNrc, 3U) == E_OK) {
                     Dcm_PendingNrcSent = TRUE;
                     Dcm_P2StarTimer = 0U;
@@ -1030,7 +1176,7 @@ void Dcm_MainFunction(void)
             }
         } else {
             Dcm_P2StarTimer += period;
-            if (Dcm_P2StarTimer > DCM_P2_STAR_TIMEOUT_MS) {
+            if (Dcm_P2StarTimer >= DCM_P2_STAR_TIMEOUT_MS) {
                 Dcm_TxPending = FALSE;
                 Dcm_PendingNrcSent = FALSE;
                 Dcm_P2Timer = 0U;
@@ -1039,10 +1185,12 @@ void Dcm_MainFunction(void)
                                BSW_E_INTERNAL);
             }
         }
+    } else {
+        /* 无待发送响应。 */
     }
 
-    /* ECUReset：响应发出后再执行复位。 */
-    if ((Dcm_ResetRequested == TRUE) && (Dcm_TxPending == FALSE)) {
+    /* ECUReset：响应提交后执行复位（无传输层时也允许复位）。 */
+    if ((Dcm_ResetRequested == TRUE) && (Dcm_ServicePending == FALSE)) {
         Dcm_ResetRequested = FALSE;
         Dcm_UpdateComMForSession(FALSE);
         Dcm_ResetState();
@@ -1090,6 +1238,7 @@ void Dcm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
         Dcm_RequestBuffer[i] = PduInfoPtr->SduDataPtr[i];
     }
 
+    Dcm_RequestSource = RxPduId;
     Dcm_S3Timer = 0U;
     Dcm_ProcessRequest(Dcm_RequestBuffer, length);
 }
@@ -1103,18 +1252,17 @@ Std_ReturnType Dcm_SetActiveSession(uint8 session)
     }
     if ((session != DCM_DEFAULT_SESSION) &&
         (session != DCM_PROGRAMMING_SESSION) &&
-        (session != DCM_EXTENDED_SESSION)) {
+        (session != DCM_EXTENDED_SESSION) &&
+        (session != DCM_SAFETY_SYSTEM_SESSION)) {
         BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_SET_MODE,
                        BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
 
-    if (session != Dcm_ActiveSession) {
-        Dcm_SecurityLevel = DCM_SECURITY_LEVEL_NONE;
-        Dcm_SeedLevel = 0U;
-        Dcm_Seed = 0UL;
-        Dcm_ResetDownload();
-    }
+    Dcm_SecurityLevel = DCM_SECURITY_LEVEL_NONE;
+    Dcm_SeedLevel = 0U;
+    Dcm_Seed = 0UL;
+    Dcm_ResetDownload();
 
     Dcm_ActiveSession = session;
     Dcm_Dids[0].data[0] = session;
@@ -1131,12 +1279,94 @@ uint8 Dcm_GetActiveSession(void)
 
 Std_ReturnType Dcm_GetSecurityLevel(uint8 *level)
 {
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
     if (level == NULL_PTR) {
         BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
     *level = Dcm_SecurityLevel;
+    return E_OK;
+}
+
+void Dcm_TxConfirmation(PduIdType TxPduId, Std_ReturnType Result)
+{
+    (void)TxPduId;
+
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_TX_CONFIRMATION,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
+    if (Result == E_OK) {
+        Dcm_TxPending = FALSE;
+        Dcm_PendingNrcSent = FALSE;
+        Dcm_P2Timer = 0U;
+        Dcm_P2StarTimer = 0U;
+    } else {
+        Dcm_TxPending = TRUE;
+    }
+}
+
+Std_ReturnType Dcm_RequestPending(uint8 sid)
+{
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_RECEIVE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    Dcm_ServicePending = TRUE;
+    Dcm_PendingSid = sid;
+    Dcm_PendingNrcSent = FALSE;
+    Dcm_TxPending = FALSE;
+    Dcm_P2Timer = 0U;
+    Dcm_P2StarTimer = 0U;
+    return E_OK;
+}
+
+void Dcm_CompletePending(const uint8 *response, uint16 length)
+{
+    uint16 i;
+
+    if ((Dcm_Initialized == FALSE) || (response == NULL_PTR) ||
+        (length == 0U) || (length > DCM_MAX_RESPONSE_LENGTH)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_RECEIVE,
+                       BSW_E_PARAM_POINTER);
+        return;
+    }
+    for (i = 0U; i < length; ++i) {
+        Dcm_TxBuffer[i] = response[i];
+    }
+    Dcm_StartResponse(length, Dcm_PendingSid);
+}
+
+boolean Dcm_IsResponsePending(void)
+{
+    return Dcm_ServicePending;
+}
+
+Std_ReturnType Dcm_GetLastResponse(uint8 *buffer, uint16 *length)
+{
+    uint16 i;
+
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((buffer == NULL_PTR) || (length == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < Dcm_LastResponseLength; ++i) {
+        buffer[i] = Dcm_LastResponse[i];
+    }
+    *length = Dcm_LastResponseLength;
     return E_OK;
 }
 

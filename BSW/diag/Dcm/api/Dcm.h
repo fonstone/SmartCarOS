@@ -24,6 +24,7 @@ extern "C" {
 #define DCM_DEFAULT_SESSION             ((uint8)0x01U)
 #define DCM_PROGRAMMING_SESSION         ((uint8)0x02U)
 #define DCM_EXTENDED_SESSION            ((uint8)0x03U)
+#define DCM_SAFETY_SYSTEM_SESSION       ((uint8)0x04U)
 
 /*------------------------------------------------------------------------------
  * 安全等级
@@ -31,6 +32,7 @@ extern "C" {
 #define DCM_SECURITY_LEVEL_NONE         ((uint8)0x00U)
 #define DCM_SECURITY_LEVEL_1            ((uint8)0x01U)
 #define DCM_SECURITY_LEVEL_2            ((uint8)0x02U)
+#define DCM_SECURITY_LEVEL_3            ((uint8)0x03U)
 
 /*------------------------------------------------------------------------------
  * 服务标识（SID）
@@ -55,10 +57,17 @@ extern "C" {
 #define DCM_NRC_SERVICE_NOT_SUPPORTED           ((uint8)0x11U)
 #define DCM_NRC_SUBFUNCTION_NOT_SUPPORTED       ((uint8)0x12U)
 #define DCM_NRC_INCORRECT_MESSAGE_LENGTH        ((uint8)0x13U)
+#define DCM_NRC_RESPONSE_TOO_LONG               ((uint8)0x14U)
 #define DCM_NRC_CONDITIONS_NOT_CORRECT          ((uint8)0x22U)
+#define DCM_NRC_REQUEST_SEQUENCE_ERROR          ((uint8)0x24U)
 #define DCM_NRC_REQUEST_OUT_OF_RANGE            ((uint8)0x31U)
 #define DCM_NRC_SECURITY_ACCESS_DENIED          ((uint8)0x33U)
+#define DCM_NRC_INVALID_KEY                     ((uint8)0x35U)
+#define DCM_NRC_EXCEEDED_NUMBER_OF_ATTEMPTS     ((uint8)0x36U)
+#define DCM_NRC_REQUIRED_TIME_DELAY_NOT_EXPIRED ((uint8)0x37U)
 #define DCM_NRC_RESPONSE_PENDING                ((uint8)0x78U)
+#define DCM_NRC_SUBFUNCTION_NOT_SUPPORTED_IN_ACTIVE_SESSION ((uint8)0x7EU)
+#define DCM_NRC_SERVICE_NOT_SUPPORTED_IN_ACTIVE_SESSION     ((uint8)0x7FU)
 
 /*------------------------------------------------------------------------------
  * 定时参数（毫秒）
@@ -100,6 +109,33 @@ void Dcm_MainFunction(void);
  * @param  PduInfoPtr 请求数据。
  */
 void Dcm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+
+/**
+ * @brief  发送确认回调（传输层调用）。
+ */
+void Dcm_TxConfirmation(PduIdType TxPduId, Std_ReturnType Result);
+
+/**
+ * @brief  请求进入待处理响应状态，P2 超时后发送 0x78 并启动 P2*。
+ * @param  sid 当前请求服务标识。
+ * @return E_OK 表示已进入待处理状态。
+ */
+Std_ReturnType Dcm_RequestPending(uint8 sid);
+
+/**
+ * @brief  完成待处理请求并发送最终响应。
+ */
+void Dcm_CompletePending(const uint8 *response, uint16 length);
+
+/**
+ * @brief  查询是否处于待处理响应状态。
+ */
+boolean Dcm_IsResponsePending(void);
+
+/**
+ * @brief  读取最近一次响应数据（用于诊断测试与追踪）。
+ */
+Std_ReturnType Dcm_GetLastResponse(uint8 *buffer, uint16 *length);
 
 /**
  * @brief  设置当前诊断会话。

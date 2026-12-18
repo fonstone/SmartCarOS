@@ -11,6 +11,7 @@
 
 #include "Std_Types.h"
 #include "Bsw_Config.h"
+#include "Dem.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +58,16 @@ Std_ReturnType FiM_SetFunctionPermission(uint16 Fid, boolean Permission);
  * @return E_OK 表示查询成功。
  */
 Std_ReturnType FiM_GetFunctionStatus(uint16 Fid, uint8 *status);
+
+/**
+ * @brief  Dem 事件状态变化时更新相关功能抑制状态。
+ */
+void FiM_EventStatusUpdate(Dem_EventIdType EventId, uint8 Status);
+
+/**
+ * @brief  读取当前被禁止的功能数量。
+ */
+Std_ReturnType FiM_GetInhibitedCount(uint16 *count);
 
 /**
  * @brief  读取版本信息。

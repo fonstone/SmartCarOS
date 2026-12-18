@@ -106,6 +106,14 @@ Std_ReturnType Dem_GetDTCByIndex(uint8 index, uint32 *dtc, uint8 *status);
  */
 Std_ReturnType Dem_ClearDTC(uint32 dtc);
 
+/** @brief 规范兼容别名（小写 tc）。 */
+Std_ReturnType Dem_ClearDtc(uint32 dtc);
+
+/**
+ * @brief  驾驶循环结束：清除本循环失败位并推进已恢复故障老化。
+ */
+void Dem_CycleEnd(void);
+
 /**
  * @brief  按 DTC 值读取状态字节。
  * @param  dtc    3 字节 DTC 值。
@@ -122,6 +130,23 @@ Std_ReturnType Dem_GetDTCStatus(uint32 dtc, uint8 *status);
  * @return E_OK 表示冻结帧有效。
  */
 Std_ReturnType Dem_GetFreezeFrame(uint16 EventId, uint8 *buffer, uint8 length);
+
+/**
+ * @brief  按 DTC 值读取冻结帧数据（规范接口）。
+ * @param  DtcCode  3 字节 DTC 值。
+ * @param  FrameNum 冻结帧号（当前支持 0/1）。
+ * @param  pData    输出缓冲区，至少 4 字节。
+ * @param  pDataLen 输出实际长度。
+ * @return E_OK 表示冻结帧有效。
+ */
+Std_ReturnType Dem_GetFreezeFrameData(uint32 DtcCode, uint8 FrameNum,
+                                      uint8 *pData, uint16 *pDataLen);
+
+/**
+ * @brief  按 DTC 值读取扩展数据（失败次数/老化计数/时间戳/状态）。
+ */
+Std_ReturnType Dem_GetExtendedData(uint32 DtcCode, uint8 *pData,
+                                   uint8 *pDataLen);
 
 /**
  * @brief  读取版本信息。

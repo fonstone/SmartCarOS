@@ -23,6 +23,22 @@ extern "C" {
 #define J1939DCM_PGN_DM2                ((uint32)0x00FECBU)
 #define J1939DCM_PGN_DM3                ((uint32)0x00FECCU)
 #define J1939DCM_PGN_DM11               ((uint32)0x00FED3U)
+#define J1939DCM_PGN_DM12               ((uint32)0x00FEDCUL)
+#define J1939DCM_PGN_DM12_SPEC          ((uint32)0x00FE0CUL)
+#define J1939DCM_PGN_DM1_SPEC           ((uint32)0x00FE00UL)
+#define J1939DCM_PGN_DM2_SPEC           ((uint32)0x00FE01UL)
+#define J1939DCM_PGN_DM3_SPEC           ((uint32)0x00FE02UL)
+#define J1939DCM_PGN_REQUEST            ((uint32)0x00EA00UL)
+
+/** @brief 统计。 */
+typedef struct J1939Dcm_StatisticsType_tag {
+    uint32 TxFrames;
+    uint32 Dm1Frames;
+    uint32 Dm2Frames;
+    uint32 Dm3Requests;
+    uint32 Dm11Requests;
+    uint32 Dm12Responses;
+} J1939Dcm_StatisticsType;
 
 /* 灯状态字节位（byte 0）。 */
 #define J1939DCM_LAMP_MIL_ON            ((uint8)0x40U)
@@ -57,6 +73,19 @@ Std_ReturnType J1939Dcm_RxIndication(PduIdType RxPduId,
  */
 Std_ReturnType J1939Dcm_Transmit(PduIdType TxPduId,
                                  const PduInfoType *PduInfoPtr);
+
+/** @brief 设置 DM1 广播周期（ms）。 */
+Std_ReturnType J1939Dcm_SetBroadcastPeriod(uint32 periodMs);
+/** @brief 读取 DM1 广播周期（ms）。 */
+uint32 J1939Dcm_GetBroadcastPeriod(void);
+/** @brief 读取统计。 */
+Std_ReturnType J1939Dcm_GetStatistics(J1939Dcm_StatisticsType *stats);
+/** @brief 读取最近发送的 8 字节 DM 帧。 */
+Std_ReturnType J1939Dcm_GetLastFrame(uint8 *buffer, uint8 *length);
+
+/** @brief 目标板发送钩子（弱符号，PduR 未路由时回退）。 */
+Std_ReturnType J1939Dcm_Hal_Transmit(PduIdType TxPduId,
+                                     const PduInfoType *PduInfoPtr);
 
 /**
  * @brief  读取版本信息。
