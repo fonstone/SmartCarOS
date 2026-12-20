@@ -41,8 +41,10 @@
 #include "OsekNM.h"
 #include "HsTp.h"
 #include "IpduM.h"
+#include "CryIf.h"
 #include "Csm.h"
 #include "Fvm.h"
+#include "KeyM.h"
 #include "SecOC.h"
 #include "IdsM.h"
 #include "FiM.h"
@@ -159,6 +161,8 @@ void SchM_MainFunction(void)
     Com_MainFunctionRx();
 
     /* 安全与诊断。 */
+    CryIf_MainFunction();
+    KeyM_MainFunction();
     Csm_MainFunction();
     Fvm_MainFunction();
     SecOC_MainFunction();

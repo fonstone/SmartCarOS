@@ -12,10 +12,32 @@
 
 #include "Std_Types.h"
 #include "Bsw_Config.h"
+#include "CryIf.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/*==============================================================================
+ * 服务配置（AUTOSAR CSM Service 抽象）
+ *============================================================================*/
+typedef uint8 Csm_ServiceIdType;
+#define CSM_SERVICE_SECOC_CMAC      ((Csm_ServiceIdType)0U)
+#define CSM_SERVICE_E2E_CRC         ((Csm_ServiceIdType)1U)
+#define CSM_SERVICE_OTA_AES_CBC     ((Csm_ServiceIdType)2U)
+#define CSM_SERVICE_DIAG_SECURITY   ((Csm_ServiceIdType)3U)
+#define CSM_SERVICE_MAX_NUM         ((uint8)BSW_CFG_CSM_MAX_SERVICE)
+
+/** @brief 服务配置项。 */
+typedef struct Csm_ServiceConfigType_tag {
+    Csm_ServiceIdType serviceId;     /**< 服务 ID。 */
+    uint32            keyId;         /**< 关联密钥 ID。 */
+    uint8             jobId;         /**< 关联 CryIf 作业号。 */
+    CryIf_AlgIdType   algId;         /**< 关联算法。 */
+    uint8             macLen;        /**< MAC/摘要输出长度（字节）。 */
+    uint8             keyLen;        /**< 密钥长度（字节）。 */
+    boolean           accessAllowed; /**< 访问权限控制。 */
+} Csm_ServiceConfigType;
 
 /** @brief 作业状态：空闲。 */
 #define CSM_JOB_IDLE        ((uint8)0U)
@@ -40,6 +62,14 @@ extern "C" {
 #define CSM_API_DECRYPT             ((uint8)0x06U)
 #define CSM_API_HASH                ((uint8)0x07U)
 #define CSM_API_GET_JOB_STATUS      ((uint8)0x08U)
+#define CSM_API_GENERATE_MAC        ((uint8)0x09U)
+#define CSM_API_VERIFY_MAC          ((uint8)0x0AU)
+#define CSM_API_ENCRYPT_DATA        ((uint8)0x0BU)
+#define CSM_API_DECRYPT_DATA        ((uint8)0x0CU)
+#define CSM_API_CALCULATE_HASH      ((uint8)0x0DU)
+#define CSM_API_SECOC_GENERATE_MAC  ((uint8)0x0EU)
+#define CSM_API_CRC32               ((uint8)0x0FU)
+#define CSM_API_GET_SERVICE_CONFIG  ((uint8)0x10U)
 
 /**
  * @brief  初始化密码服务管理器，清空作业队列与状态。
@@ -113,6 +143,61 @@ Std_ReturnType Csm_Decrypt(uint32 jobId, uint32 keyId, const uint8 *cipher,
  */
 Std_ReturnType Csm_Hash(uint32 jobId, uint32 keyId, const uint8 *data,
                         uint32 length, uint8 *digest, uint32 *digestLength);
+
+/*==============================================================================
+ * 服务级 API（按 ServiceId 封装密钥/算法/权限）
+ *============================================================================*/
+
+/**
+ * @brief  按服务配置生成 MAC（输出 service.macLen 字节，必要时截断）。
+ */
+Std_ReturnType Csm_GenerateMac(Csm_ServiceIdType ServiceId,
+                               const uint8 *pData, uint32 Len, uint8 *pMac);
+
+/**
+ * @brief  按服务配置校验 MAC；pResult 输出 TRUE/FALSE。
+ * @return E_OK 表示校验计算完成（结果见 pResult）；E_NOT_OK 参数/服务/计算错误。
+ */
+Std_ReturnType Csm_VerifyMac(Csm_ServiceIdType ServiceId,
+                             const uint8 *pData, uint32 Len,
+                             const uint8 *pMac, boolean *pResult);
+
+/**
+ * @brief  按服务配置加密数据（如 OTA AES-CBC）。
+ */
+Std_ReturnType Csm_EncryptData(Csm_ServiceIdType ServiceId,
+                               const uint8 *pIn, uint32 Len, uint8 *pOut);
+
+/**
+ * @brief  按服务配置解密数据。
+ */
+Std_ReturnType Csm_DecryptData(Csm_ServiceIdType ServiceId,
+                               const uint8 *pIn, uint32 Len, uint8 *pOut);
+
+/**
+ * @brief  按服务配置计算哈希/CRC32（CRC32 输出 4 字节大端）。
+ */
+Std_ReturnType Csm_CalculateHash(Csm_ServiceIdType ServiceId,
+                                 const uint8 *pData, uint32 Len,
+                                 uint8 *pHash);
+
+/**
+ * @brief  SecOC 专用 MAC 生成服务入口。
+ */
+Std_ReturnType Csm_SecOcGenerateMac(Csm_ServiceIdType ServiceId,
+                                    const uint8 *pPduData, uint16 PduLen,
+                                    uint8 *pMacOut);
+
+/**
+ * @brief  CRC32 服务入口。
+ */
+Std_ReturnType Csm_Crc32(const uint8 *pData, uint32 Len, uint32 *pCrc);
+
+/**
+ * @brief  读取服务配置（静态表副本）。
+ */
+Std_ReturnType Csm_GetServiceConfig(Csm_ServiceIdType ServiceId,
+                                    Csm_ServiceConfigType *pConfig);
 
 /**
  * @brief  查询作业状态。

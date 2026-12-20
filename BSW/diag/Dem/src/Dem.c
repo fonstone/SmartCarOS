@@ -556,6 +556,11 @@ void Dem_DeInit(void)
     }
 }
 
+boolean Dem_IsInitialized(void)
+{
+    return Dem_Initialized;
+}
+
 void Dem_MainFunction(void)
 {
     if (Dem_Initialized == FALSE) {

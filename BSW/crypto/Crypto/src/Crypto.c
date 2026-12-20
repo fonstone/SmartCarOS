@@ -110,6 +110,8 @@ typedef struct Crypto_Sha256CtxType_tag {
 #include "Lib_MemMap.h"
 
 static boolean Crypto_Initialized;
+static uint8 Crypto_InvSbox[256];
+static uint64 Crypto_RngState;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -119,6 +121,19 @@ static boolean Crypto_Initialized;
  *============================================================================*/
 #define LIB_START_SEC_CODE
 #include "Lib_MemMap.h"
+
+#if defined(__GNUC__)
+#define CRYPTO_WEAK     __attribute__((weak))
+#else
+#define CRYPTO_WEAK
+#endif
+
+CRYPTO_WEAK boolean Crypto_Hal_GetEntropy(uint8 *buf, uint32 length)
+{
+    (void)buf;
+    (void)length;
+    return FALSE;
+}
 
 /**
  * @brief  清零缓冲区。
@@ -145,6 +160,18 @@ static void Crypto_MemCopy(uint8 *dst, const uint8 *src, uint32 length)
 }
 
 /**
+ * @brief  安全清零（volatile 防止编译器消除）。
+ */
+static void Crypto_SecureZero(volatile uint8 *dst, uint32 length)
+{
+    uint32 i;
+
+    for (i = 0U; i < length; ++i) {
+        dst[i] = 0U;
+    }
+}
+
+/**
  * @brief  从 KeyM 取密钥，失败时回退到内建默认密钥。
  */
 static void Crypto_LoadKey(uint32 keyId, uint8 key[CRYPTO_AES_KEY_LEN])
@@ -166,6 +193,24 @@ static uint8 Crypto_Xtime(uint8 value)
 
     if ((value & 0x80U) != 0U) {
         result = (uint8)(result ^ 0x1BU);
+    }
+    return result;
+}
+
+/**
+ * @brief  GF(2^8) 乘法（用于 InvMixColumns）。
+ */
+static uint8 Crypto_GfMul(uint8 a, uint8 b)
+{
+    uint8 result = 0U;
+    uint8 i;
+
+    for (i = 0U; i < 8U; ++i) {
+        if ((b & 0x01U) != 0U) {
+            result = (uint8)(result ^ a);
+        }
+        a = Crypto_Xtime(a);
+        b = (uint8)(b >> 1U);
     }
     return result;
 }
@@ -284,6 +329,82 @@ static void Crypto_AesEncryptBlock(const uint8 *roundKey, const uint8 *in,
 }
 
 /**
+ * @brief  AES 逆列混合。
+ */
+static void Crypto_AesInvMixColumns(uint8 *state)
+{
+    uint8 col;
+
+    for (col = 0U; col < 4U; ++col) {
+        uint8 *column = &state[(uint16)col * 4U];
+        uint8 a0 = column[0];
+        uint8 a1 = column[1];
+        uint8 a2 = column[2];
+        uint8 a3 = column[3];
+
+        column[0] = (uint8)(Crypto_GfMul(a0, 0x0EU) ^
+                            Crypto_GfMul(a1, 0x0BU) ^
+                            Crypto_GfMul(a2, 0x0DU) ^
+                            Crypto_GfMul(a3, 0x09U));
+        column[1] = (uint8)(Crypto_GfMul(a0, 0x09U) ^
+                            Crypto_GfMul(a1, 0x0EU) ^
+                            Crypto_GfMul(a2, 0x0BU) ^
+                            Crypto_GfMul(a3, 0x0DU));
+        column[2] = (uint8)(Crypto_GfMul(a0, 0x0DU) ^
+                            Crypto_GfMul(a1, 0x09U) ^
+                            Crypto_GfMul(a2, 0x0EU) ^
+                            Crypto_GfMul(a3, 0x0BU));
+        column[3] = (uint8)(Crypto_GfMul(a0, 0x0BU) ^
+                            Crypto_GfMul(a1, 0x0DU) ^
+                            Crypto_GfMul(a2, 0x09U) ^
+                            Crypto_GfMul(a3, 0x0EU));
+    }
+}
+
+/**
+ * @brief  AES 逆行移位 + 逆字节代换（就地）。
+ */
+static void Crypto_AesInvSubShift(uint8 *state)
+{
+    uint8 temp[CRYPTO_AES_BLOCK_LEN];
+    uint8 col;
+    uint8 row;
+
+    for (col = 0U; col < 4U; ++col) {
+        for (row = 0U; row < 4U; ++row) {
+            temp[((uint16)col * 4U) + row] =
+                Crypto_InvSbox[state[((((uint16)col + 4U - row) & 3U) * 4U) +
+                                     row]];
+        }
+    }
+    Crypto_MemCopy(state, temp, CRYPTO_AES_BLOCK_LEN);
+}
+
+/**
+ * @brief  AES-128 单分组解密。
+ */
+static void Crypto_AesDecryptBlock(const uint8 *roundKey, const uint8 *in,
+                                   uint8 *out)
+{
+    uint8 state[CRYPTO_AES_BLOCK_LEN];
+    uint8 round;
+
+    Crypto_MemCopy(state, in, CRYPTO_AES_BLOCK_LEN);
+    Crypto_AesAddRoundKey(state, roundKey, CRYPTO_AES_ROUNDS);
+
+    for (round = (uint8)(CRYPTO_AES_ROUNDS - 1U); round > 0U; --round) {
+        Crypto_AesInvSubShift(state);
+        Crypto_AesAddRoundKey(state, roundKey, round);
+        Crypto_AesInvMixColumns(state);
+    }
+
+    Crypto_AesInvSubShift(state);
+    Crypto_AesAddRoundKey(state, roundKey, 0U);
+
+    Crypto_MemCopy(out, state, CRYPTO_AES_BLOCK_LEN);
+}
+
+/**
  * @brief  CMAC 子密钥派生：左移 1 位，溢出时异或 0x87。
  */
 static void Crypto_CmacDbl(const uint8 in[CRYPTO_AES_BLOCK_LEN],
@@ -385,6 +506,19 @@ static void Crypto_CtrIncrement(uint8 counter[CRYPTO_AES_BLOCK_LEN])
 }
 
 /**
+ * @brief  由密钥 ID 构造默认 16 字节计数器初值（前 4 字节大端）。
+ */
+static void Crypto_BuildDefaultCounter(uint32 keyId,
+                                       uint8 counter[CRYPTO_AES_BLOCK_LEN])
+{
+    Crypto_MemZero(counter, CRYPTO_AES_BLOCK_LEN);
+    counter[0] = (uint8)(keyId >> 24U);
+    counter[1] = (uint8)(keyId >> 16U);
+    counter[2] = (uint8)(keyId >> 8U);
+    counter[3] = (uint8)keyId;
+}
+
+/**
  * @brief  AES-128 CTR 变换（加解密同构）。
  *
  * 初始计数器块为 keyId（大端）+ 96 位块计数，保证同一密钥下每次调用
@@ -400,12 +534,7 @@ static void Crypto_CtrCrypt(const uint8 key[CRYPTO_AES_KEY_LEN], uint32 keyId,
     uint32 i;
 
     Crypto_AesKeyExpand(key, roundKey);
-
-    Crypto_MemZero(counter, CRYPTO_AES_BLOCK_LEN);
-    counter[0] = (uint8)(keyId >> 24U);
-    counter[1] = (uint8)(keyId >> 16U);
-    counter[2] = (uint8)(keyId >> 8U);
-    counter[3] = (uint8)keyId;
+    Crypto_BuildDefaultCounter(keyId, counter);
 
     while (offset < length) {
         uint32 chunk = length - offset;
@@ -420,6 +549,71 @@ static void Crypto_CtrCrypt(const uint8 key[CRYPTO_AES_KEY_LEN], uint32 keyId,
         offset += chunk;
         Crypto_CtrIncrement(counter);
     }
+
+    Crypto_SecureZero(roundKey, CRYPTO_AES_RK_LEN);
+}
+
+/**
+ * @brief  AES-128 ECB 变换（长度必须为分组整数倍，支持原地）。
+ */
+static void Crypto_AesEcbTransform(const uint8 key[CRYPTO_AES_KEY_LEN],
+                                   const uint8 *in, uint32 length, uint8 *out,
+                                   boolean decrypt)
+{
+    uint8 roundKey[CRYPTO_AES_RK_LEN];
+    uint8 block[CRYPTO_AES_BLOCK_LEN];
+    uint8 result[CRYPTO_AES_BLOCK_LEN];
+    uint32 offset;
+
+    Crypto_AesKeyExpand(key, roundKey);
+    for (offset = 0U; offset < length; offset += CRYPTO_AES_BLOCK_LEN) {
+        Crypto_MemCopy(block, &in[offset], CRYPTO_AES_BLOCK_LEN);
+        if (decrypt == TRUE) {
+            Crypto_AesDecryptBlock(roundKey, block, result);
+        } else {
+            Crypto_AesEncryptBlock(roundKey, block, result);
+        }
+        Crypto_MemCopy(&out[offset], result, CRYPTO_AES_BLOCK_LEN);
+    }
+    Crypto_SecureZero(roundKey, CRYPTO_AES_RK_LEN);
+}
+
+/**
+ * @brief  AES-128 CBC 变换（显式 IV，长度必须为分组整数倍，支持原地）。
+ */
+static void Crypto_AesCbcTransform(const uint8 key[CRYPTO_AES_KEY_LEN],
+                                   const uint8 iv[CRYPTO_AES_BLOCK_LEN],
+                                   const uint8 *in, uint32 length, uint8 *out,
+                                   boolean decrypt)
+{
+    uint8 roundKey[CRYPTO_AES_RK_LEN];
+    uint8 previous[CRYPTO_AES_BLOCK_LEN];
+    uint8 block[CRYPTO_AES_BLOCK_LEN];
+    uint8 result[CRYPTO_AES_BLOCK_LEN];
+    uint32 offset;
+    uint8 i;
+
+    Crypto_AesKeyExpand(key, roundKey);
+    Crypto_MemCopy(previous, iv, CRYPTO_AES_BLOCK_LEN);
+    for (offset = 0U; offset < length; offset += CRYPTO_AES_BLOCK_LEN) {
+        Crypto_MemCopy(block, &in[offset], CRYPTO_AES_BLOCK_LEN);
+        if (decrypt == TRUE) {
+            Crypto_AesDecryptBlock(roundKey, block, result);
+            for (i = 0U; i < 16U; ++i) {
+                result[i] = (uint8)(result[i] ^ previous[i]);
+            }
+            Crypto_MemCopy(previous, block, CRYPTO_AES_BLOCK_LEN);
+        } else {
+            for (i = 0U; i < 16U; ++i) {
+                block[i] = (uint8)(block[i] ^ previous[i]);
+            }
+            Crypto_AesEncryptBlock(roundKey, block, result);
+            Crypto_MemCopy(previous, result, CRYPTO_AES_BLOCK_LEN);
+        }
+        Crypto_MemCopy(&out[offset], result, CRYPTO_AES_BLOCK_LEN);
+    }
+    Crypto_SecureZero(roundKey, CRYPTO_AES_RK_LEN);
+    Crypto_SecureZero(previous, CRYPTO_AES_BLOCK_LEN);
 }
 
 /**
@@ -584,6 +778,99 @@ static void Crypto_Sha256Final(Crypto_Sha256CtxType *ctx,
 }
 
 /**
+ * @brief  SHA-256 一次性摘要（内部辅助）。
+ */
+static void Crypto_Sha256Hash(const uint8 *data, uint32 length,
+                              uint8 digest[CRYPTO_SHA256_LEN])
+{
+    Crypto_Sha256CtxType ctx;
+
+    Crypto_Sha256Init(&ctx);
+    Crypto_Sha256Update(&ctx, data, length);
+    Crypto_Sha256Final(&ctx, digest);
+}
+
+/**
+ * @brief  HMAC-SHA256 原始计算（keyLen 可为任意长度）。
+ */
+static void Crypto_HmacSha256Raw(const uint8 *key, uint32 keyLen,
+                                 const uint8 *data, uint32 length,
+                                 uint8 mac[CRYPTO_HMAC_SHA256_LEN])
+{
+    uint8 keyBlock[CRYPTO_SHA_BLOCK_LEN];
+    uint8 innerPad[CRYPTO_SHA_BLOCK_LEN];
+    uint8 outerPad[CRYPTO_SHA_BLOCK_LEN];
+    uint8 innerHash[CRYPTO_SHA256_LEN];
+    uint8 keyHash[CRYPTO_SHA256_LEN];
+    Crypto_Sha256CtxType ctx;
+    uint32 i;
+    const uint8 *effectiveKey = key;
+    uint32 effectiveLen = keyLen;
+
+    Crypto_MemZero(keyBlock, CRYPTO_SHA_BLOCK_LEN);
+    if (keyLen > CRYPTO_SHA_BLOCK_LEN) {
+        Crypto_Sha256Hash(key, keyLen, keyHash);
+        effectiveKey = keyHash;
+        effectiveLen = CRYPTO_SHA256_LEN;
+    }
+    for (i = 0U; i < effectiveLen; ++i) {
+        keyBlock[i] = effectiveKey[i];
+    }
+    for (i = 0U; i < CRYPTO_SHA_BLOCK_LEN; ++i) {
+        innerPad[i] = (uint8)(keyBlock[i] ^ 0x36U);
+        outerPad[i] = (uint8)(keyBlock[i] ^ 0x5CU);
+    }
+
+    Crypto_Sha256Init(&ctx);
+    Crypto_Sha256Update(&ctx, innerPad, CRYPTO_SHA_BLOCK_LEN);
+    Crypto_Sha256Update(&ctx, data, length);
+    Crypto_Sha256Final(&ctx, innerHash);
+
+    Crypto_Sha256Init(&ctx);
+    Crypto_Sha256Update(&ctx, outerPad, CRYPTO_SHA_BLOCK_LEN);
+    Crypto_Sha256Update(&ctx, innerHash, CRYPTO_SHA256_LEN);
+    Crypto_Sha256Final(&ctx, mac);
+
+    Crypto_SecureZero(keyBlock, CRYPTO_SHA_BLOCK_LEN);
+    Crypto_SecureZero(innerPad, CRYPTO_SHA_BLOCK_LEN);
+    Crypto_SecureZero(outerPad, CRYPTO_SHA_BLOCK_LEN);
+    Crypto_SecureZero(innerHash, CRYPTO_SHA256_LEN);
+    Crypto_SecureZero(keyHash, CRYPTO_SHA256_LEN);
+}
+
+/**
+ * @brief  CRC-32/ISO-HDLC 单字节更新（反射多项式 0xEDB88320）。
+ */
+static uint32 Crypto_Crc32Update(uint32 crc, uint8 byte)
+{
+    uint8 bit;
+
+    crc = (uint32)(crc ^ (uint32)byte);
+    for (bit = 0U; bit < 8U; ++bit) {
+        if ((crc & 0x01UL) != 0UL) {
+            crc = (uint32)((crc >> 1U) ^ 0xEDB88320UL);
+        } else {
+            crc = (uint32)(crc >> 1U);
+        }
+    }
+    return crc;
+}
+
+/**
+ * @brief  xorshift64* 下一步。
+ */
+static uint64 Crypto_RngNext(void)
+{
+    uint64 x = Crypto_RngState;
+
+    x = (uint64)(x ^ (x >> 12U));
+    x = (uint64)(x ^ (x << 25U));
+    x = (uint64)(x ^ (x >> 27U));
+    Crypto_RngState = x;
+    return (uint64)(x * 2685821657736338717ULL);
+}
+
+/**
  * @brief  常数时间比较，避免时序侧信道。
  */
 static boolean Crypto_ConstantTimeEqual(const uint8 *left, const uint8 *right,
@@ -604,14 +891,94 @@ static boolean Crypto_ConstantTimeEqual(const uint8 *left, const uint8 *right,
 
 void Crypto_Init(void)
 {
+    uint16 i;
+
+    for (i = 0U; i < 256U; ++i) {
+        Crypto_InvSbox[Crypto_Sbox[i]] = (uint8)i;
+    }
+    Crypto_RngState = 0x9E3779B97F4A7C15ULL;
     Crypto_Initialized = TRUE;
 }
 
-Std_ReturnType Crypto_MacGenerate(uint32 keyId, const uint8 *data, uint32 length,
-                                  uint8 *mac, uint32 *macLength)
+/**
+ * @brief  解析 MAC 算法标识（ANY -> CMAC）。
+ */
+static boolean Crypto_ResolveMacAlg(uint8 algId, uint8 *resolved)
+{
+    if (algId == CRYPTO_ALG_ANY) {
+        *resolved = CRYPTO_ALG_AES_CMAC_128;
+        return TRUE;
+    }
+    if ((algId == CRYPTO_ALG_AES_CMAC_128) ||
+        (algId == CRYPTO_ALG_HMAC_SHA256)) {
+        *resolved = algId;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/**
+ * @brief  解析对称算法标识（ANY -> CTR）。
+ */
+static boolean Crypto_ResolveCipherAlg(uint8 algId, uint8 *resolved)
+{
+    if (algId == CRYPTO_ALG_ANY) {
+        *resolved = CRYPTO_ALG_AES_128_CTR;
+        return TRUE;
+    }
+    if ((algId == CRYPTO_ALG_AES_128_CTR) ||
+        (algId == CRYPTO_ALG_AES_128_ECB) ||
+        (algId == CRYPTO_ALG_AES_128_CBC)) {
+        *resolved = algId;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void Crypto_Aes128EncryptBlockRaw(const uint8 *key, const uint8 *in,
+                                  uint8 *out)
+{
+    uint8 roundKey[CRYPTO_AES_RK_LEN];
+
+    if ((key == NULL_PTR) || (in == NULL_PTR) || (out == NULL_PTR)) {
+        return;
+    }
+    Crypto_AesKeyExpand(key, roundKey);
+    Crypto_AesEncryptBlock(roundKey, in, out);
+    Crypto_SecureZero(roundKey, CRYPTO_AES_RK_LEN);
+}
+
+void Crypto_Aes128DecryptBlockRaw(const uint8 *key, const uint8 *in,
+                                  uint8 *out)
+{
+    uint8 roundKey[CRYPTO_AES_RK_LEN];
+
+    if ((key == NULL_PTR) || (in == NULL_PTR) || (out == NULL_PTR)) {
+        return;
+    }
+    Crypto_AesKeyExpand(key, roundKey);
+    Crypto_AesDecryptBlock(roundKey, in, out);
+    Crypto_SecureZero(roundKey, CRYPTO_AES_RK_LEN);
+}
+
+void Crypto_Aes128CmacRaw(const uint8 *key, const uint8 *data, uint32 length,
+                          uint8 *mac)
+{
+    if ((key == NULL_PTR) || (mac == NULL_PTR) ||
+        ((data == NULL_PTR) && (length != 0U))) {
+        return;
+    }
+    Crypto_AesCmac(key, data, length, mac);
+}
+
+Std_ReturnType Crypto_MacGenerateAlg(uint32 keyId, uint8 algId,
+                                     const uint8 *data, uint32 length,
+                                     uint8 *mac, uint32 *macLength)
 {
     uint8 key[CRYPTO_AES_KEY_LEN];
-    uint8 fullMac[CRYPTO_AES_CMAC_LEN];
+    uint8 fullMac[CRYPTO_HMAC_SHA256_LEN];
+    uint8 resolved = 0U;
+    uint32 fullLen;
     uint32 i;
 
     if ((mac == NULL_PTR) || (macLength == NULL_PTR) ||
@@ -620,9 +987,9 @@ Std_ReturnType Crypto_MacGenerate(uint32 keyId, const uint8 *data, uint32 length
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
-    if (*macLength < CRYPTO_AES_CMAC_LEN) {
+    if (Crypto_ResolveMacAlg(algId, &resolved) == FALSE) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_MAC_GENERATE,
-                       BSW_E_PARAM_LENGTH);
+                       BSW_E_PARAM_CONFIG);
         return E_NOT_OK;
     }
     if (Crypto_Initialized == FALSE) {
@@ -631,29 +998,55 @@ Std_ReturnType Crypto_MacGenerate(uint32 keyId, const uint8 *data, uint32 length
         return E_NOT_OK;
     }
 
+    fullLen = (resolved == CRYPTO_ALG_HMAC_SHA256)
+                  ? CRYPTO_HMAC_SHA256_LEN : CRYPTO_AES_CMAC_LEN;
+    if (*macLength < fullLen) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_MAC_GENERATE,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+
     Crypto_LoadKey(keyId, key);
-    Crypto_AesCmac(key, data, length, fullMac);
-    for (i = 0U; i < CRYPTO_AES_CMAC_LEN; ++i) {
+    if (resolved == CRYPTO_ALG_HMAC_SHA256) {
+        Crypto_HmacSha256Raw(key, CRYPTO_AES_KEY_LEN, data, length,
+                             fullMac);
+    } else {
+        Crypto_AesCmac(key, data, length, fullMac);
+    }
+    for (i = 0U; i < fullLen; ++i) {
         mac[i] = fullMac[i];
     }
-    *macLength = CRYPTO_AES_CMAC_LEN;
+    *macLength = fullLen;
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
+    Crypto_SecureZero(fullMac, CRYPTO_HMAC_SHA256_LEN);
     return E_OK;
 }
 
-Std_ReturnType Crypto_MacVerify(uint32 keyId, const uint8 *data, uint32 length,
-                                const uint8 *mac, uint32 macLength)
+Std_ReturnType Crypto_MacGenerate(uint32 keyId, const uint8 *data, uint32 length,
+                                  uint8 *mac, uint32 *macLength)
+{
+    return Crypto_MacGenerateAlg(keyId, CRYPTO_ALG_AES_CMAC_128, data,
+                                 length, mac, macLength);
+}
+
+Std_ReturnType Crypto_MacVerifyAlg(uint32 keyId, uint8 algId,
+                                   const uint8 *data, uint32 length,
+                                   const uint8 *mac, uint32 macLength)
 {
     uint8 key[CRYPTO_AES_KEY_LEN];
-    uint8 fullMac[CRYPTO_AES_CMAC_LEN];
+    uint8 fullMac[CRYPTO_HMAC_SHA256_LEN];
+    uint8 resolved = 0U;
+    uint32 fullLen;
+    boolean match;
 
     if ((mac == NULL_PTR) || ((data == NULL_PTR) && (length != 0U))) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_MAC_VERIFY,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
-    if ((macLength == 0U) || (macLength > CRYPTO_AES_CMAC_LEN)) {
+    if (Crypto_ResolveMacAlg(algId, &resolved) == FALSE) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_MAC_VERIFY,
-                       BSW_E_PARAM_LENGTH);
+                       BSW_E_PARAM_CONFIG);
         return E_NOT_OK;
     }
     if (Crypto_Initialized == FALSE) {
@@ -662,52 +1055,230 @@ Std_ReturnType Crypto_MacVerify(uint32 keyId, const uint8 *data, uint32 length,
         return E_NOT_OK;
     }
 
-    Crypto_LoadKey(keyId, key);
-    Crypto_AesCmac(key, data, length, fullMac);
+    fullLen = (resolved == CRYPTO_ALG_HMAC_SHA256)
+                  ? CRYPTO_HMAC_SHA256_LEN : CRYPTO_AES_CMAC_LEN;
+    if ((macLength == 0U) || (macLength > fullLen)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_MAC_VERIFY,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
 
-    return (Crypto_ConstantTimeEqual(fullMac, mac, macLength) == TRUE)
-               ? E_OK : E_NOT_OK;
+    Crypto_LoadKey(keyId, key);
+    if (resolved == CRYPTO_ALG_HMAC_SHA256) {
+        Crypto_HmacSha256Raw(key, CRYPTO_AES_KEY_LEN, data, length,
+                             fullMac);
+    } else {
+        Crypto_AesCmac(key, data, length, fullMac);
+    }
+
+    match = Crypto_ConstantTimeEqual(fullMac, mac, macLength);
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
+    Crypto_SecureZero(fullMac, CRYPTO_HMAC_SHA256_LEN);
+    return (match == TRUE) ? E_OK : E_NOT_OK;
 }
 
-Std_ReturnType Crypto_Encrypt(uint32 keyId, const uint8 *plain, uint32 length,
-                              uint8 *cipher)
+Std_ReturnType Crypto_MacVerify(uint32 keyId, const uint8 *data, uint32 length,
+                                const uint8 *mac, uint32 macLength)
+{
+    return Crypto_MacVerifyAlg(keyId, CRYPTO_ALG_AES_CMAC_128, data, length,
+                               mac, macLength);
+}
+
+Std_ReturnType Crypto_HmacSha256(uint32 keyId, const uint8 *data, uint32 length,
+                                 uint8 *mac, uint32 *macLength)
+{
+    if ((mac == NULL_PTR) || (macLength == NULL_PTR) ||
+        ((data == NULL_PTR) && (length != 0U))) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_HMAC_SHA256,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (*macLength < CRYPTO_HMAC_SHA256_LEN) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_HMAC_SHA256,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    return Crypto_MacGenerateAlg(keyId, CRYPTO_ALG_HMAC_SHA256, data, length,
+                                 mac, macLength);
+}
+
+Std_ReturnType Crypto_EncryptAlg(uint32 keyId, uint8 algId,
+                                 const uint8 *plain, uint32 length,
+                                 uint8 *cipher)
 {
     uint8 key[CRYPTO_AES_KEY_LEN];
+    uint8 iv[CRYPTO_AES_BLOCK_LEN];
+    uint8 resolved = 0U;
 
     if ((plain == NULL_PTR) || (cipher == NULL_PTR)) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_ENCRYPT,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
+    if (Crypto_ResolveCipherAlg(algId, &resolved) == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_ENCRYPT,
+                       BSW_E_PARAM_CONFIG);
+        return E_NOT_OK;
+    }
     if (Crypto_Initialized == FALSE) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_ENCRYPT,
                        BSW_E_PARAM_UNINIT);
         return E_NOT_OK;
     }
+    if (((resolved == CRYPTO_ALG_AES_128_ECB) ||
+         (resolved == CRYPTO_ALG_AES_128_CBC)) &&
+        ((length % CRYPTO_AES_BLOCK_LEN) != 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_ENCRYPT,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
 
     Crypto_LoadKey(keyId, key);
-    Crypto_CtrCrypt(key, keyId, plain, length, cipher);
+    if (resolved == CRYPTO_ALG_AES_128_ECB) {
+        Crypto_AesEcbTransform(key, plain, length, cipher, FALSE);
+    } else if (resolved == CRYPTO_ALG_AES_128_CBC) {
+        Crypto_BuildDefaultCounter(keyId, iv);
+        Crypto_AesCbcTransform(key, iv, plain, length, cipher, FALSE);
+    } else {
+        Crypto_CtrCrypt(key, keyId, plain, length, cipher);
+    }
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
     return E_OK;
 }
 
-Std_ReturnType Crypto_Decrypt(uint32 keyId, const uint8 *cipher, uint32 length,
-                              uint8 *plain)
+Std_ReturnType Crypto_DecryptAlg(uint32 keyId, uint8 algId,
+                                 const uint8 *cipher, uint32 length,
+                                 uint8 *plain)
 {
     uint8 key[CRYPTO_AES_KEY_LEN];
+    uint8 iv[CRYPTO_AES_BLOCK_LEN];
+    uint8 resolved = 0U;
 
     if ((cipher == NULL_PTR) || (plain == NULL_PTR)) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_DECRYPT,
                        BSW_E_PARAM_POINTER);
         return E_NOT_OK;
     }
+    if (Crypto_ResolveCipherAlg(algId, &resolved) == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_DECRYPT,
+                       BSW_E_PARAM_CONFIG);
+        return E_NOT_OK;
+    }
     if (Crypto_Initialized == FALSE) {
         BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_DECRYPT,
                        BSW_E_PARAM_UNINIT);
         return E_NOT_OK;
     }
+    if (((resolved == CRYPTO_ALG_AES_128_ECB) ||
+         (resolved == CRYPTO_ALG_AES_128_CBC)) &&
+        ((length % CRYPTO_AES_BLOCK_LEN) != 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_DECRYPT,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
 
     Crypto_LoadKey(keyId, key);
-    Crypto_CtrCrypt(key, keyId, cipher, length, plain);
+    if (resolved == CRYPTO_ALG_AES_128_ECB) {
+        Crypto_AesEcbTransform(key, cipher, length, plain, TRUE);
+    } else if (resolved == CRYPTO_ALG_AES_128_CBC) {
+        Crypto_BuildDefaultCounter(keyId, iv);
+        Crypto_AesCbcTransform(key, iv, cipher, length, plain, TRUE);
+    } else {
+        Crypto_CtrCrypt(key, keyId, cipher, length, plain);
+    }
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
+    return E_OK;
+}
+
+Std_ReturnType Crypto_Encrypt(uint32 keyId, const uint8 *plain, uint32 length,
+                              uint8 *cipher)
+{
+    return Crypto_EncryptAlg(keyId, CRYPTO_ALG_AES_128_CTR, plain, length,
+                             cipher);
+}
+
+Std_ReturnType Crypto_Decrypt(uint32 keyId, const uint8 *cipher, uint32 length,
+                              uint8 *plain)
+{
+    return Crypto_DecryptAlg(keyId, CRYPTO_ALG_AES_128_CTR, cipher, length,
+                             plain);
+}
+
+Std_ReturnType Crypto_AesEcbEncrypt(uint32 keyId, const uint8 *plain,
+                                    uint32 length, uint8 *cipher)
+{
+    if ((plain == NULL_PTR) || (cipher == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_ECB,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    return Crypto_EncryptAlg(keyId, CRYPTO_ALG_AES_128_ECB, plain, length,
+                             cipher);
+}
+
+Std_ReturnType Crypto_AesEcbDecrypt(uint32 keyId, const uint8 *cipher,
+                                    uint32 length, uint8 *plain)
+{
+    if ((cipher == NULL_PTR) || (plain == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_ECB,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    return Crypto_DecryptAlg(keyId, CRYPTO_ALG_AES_128_ECB, cipher, length,
+                             plain);
+}
+
+Std_ReturnType Crypto_AesCbcEncrypt(uint32 keyId, const uint8 *iv,
+                                    const uint8 *plain, uint32 length,
+                                    uint8 *cipher)
+{
+    uint8 key[CRYPTO_AES_KEY_LEN];
+
+    if ((iv == NULL_PTR) || (plain == NULL_PTR) || (cipher == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (Crypto_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((length % CRYPTO_AES_BLOCK_LEN) != 0U) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    Crypto_LoadKey(keyId, key);
+    Crypto_AesCbcTransform(key, iv, plain, length, cipher, FALSE);
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
+    return E_OK;
+}
+
+Std_ReturnType Crypto_AesCbcDecrypt(uint32 keyId, const uint8 *iv,
+                                    const uint8 *cipher, uint32 length,
+                                    uint8 *plain)
+{
+    uint8 key[CRYPTO_AES_KEY_LEN];
+
+    if ((iv == NULL_PTR) || (cipher == NULL_PTR) || (plain == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (Crypto_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((length % CRYPTO_AES_BLOCK_LEN) != 0U) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_AES_CBC,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    Crypto_LoadKey(keyId, key);
+    Crypto_AesCbcTransform(key, iv, cipher, length, plain, TRUE);
+    Crypto_SecureZero(key, CRYPTO_AES_KEY_LEN);
     return E_OK;
 }
 
@@ -737,6 +1308,57 @@ Std_ReturnType Crypto_Hash(const uint8 *data, uint32 length, uint8 *digest,
     Crypto_Sha256Update(&ctx, data, length);
     Crypto_Sha256Final(&ctx, digest);
     *digestLength = CRYPTO_SHA256_LEN;
+    return E_OK;
+}
+
+Std_ReturnType Crypto_Crc32(const uint8 *data, uint32 length, uint32 *crc)
+{
+    uint32 value = 0xFFFFFFFFUL;
+    uint32 i;
+
+    if ((crc == NULL_PTR) || ((data == NULL_PTR) && (length != 0U))) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_CRC32,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (Crypto_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_CRC32,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < length; ++i) {
+        value = Crypto_Crc32Update(value, data[i]);
+    }
+    *crc = (uint32)(value ^ 0xFFFFFFFFUL);
+    return E_OK;
+}
+
+Std_ReturnType Crypto_RandomGenerate(uint8 *buf, uint32 length)
+{
+    uint32 offset = 0U;
+
+    if (buf == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_RANDOM_GENERATE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (Crypto_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CRYPTO, CRYPTO_API_RANDOM_GENERATE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (Crypto_Hal_GetEntropy(buf, length) == TRUE) {
+        return E_OK;
+    }
+    while (offset < length) {
+        uint64 value = Crypto_RngNext();
+        uint8 byteIdx;
+
+        for (byteIdx = 0U; (byteIdx < 8U) && (offset < length); ++byteIdx) {
+            buf[offset] = (uint8)(value >> (8U * byteIdx));
+            ++offset;
+        }
+    }
     return E_OK;
 }
 

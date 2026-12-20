@@ -37,6 +37,31 @@ typedef uint8 Fvm_CheckResultType;
 #define FVM_CHECK_TOO_OLD       ((Fvm_CheckResultType)2U)
 /** @brief PDU 未启用。 */
 #define FVM_CHECK_DISABLED      ((Fvm_CheckResultType)3U)
+/** @brief 前向跳变超过最大允许差值。 */
+#define FVM_CHECK_OUT_OF_GAP    ((Fvm_CheckResultType)4U)
+
+/** @brief 单个新鲜度计数器静态/运行配置。 */
+typedef struct Fvm_ConfigType_tag {
+    uint32 fvmId;          /**< 新鲜度 ID。 */
+    uint8  len;            /**< 计数器长度：1/2/4 字节。 */
+    uint32 initValue;      /**< 初始值/溢出复位值。 */
+    uint32 overflowThr;    /**< 溢出阈值，达到触发密钥更新。 */
+    uint16 nvmBlockId;     /**< 持久化块号（默认 2 为全局基准块）。 */
+    uint8  persistStep;    /**< 持久化步长（主函数周期阈值）。 */
+} Fvm_ConfigType;
+
+/** @brief Fvm 运行统计。 */
+typedef struct Fvm_StatisticsType_tag {
+    uint32 Increments;
+    uint32 Checks;
+    uint32 Fresh;
+    uint32 Repeated;
+    uint32 TooOld;
+    uint32 OutOfGap;
+    uint32 Overflows;
+    uint32 Persists;
+    uint32 Restores;
+} Fvm_StatisticsType;
 
 /*==============================================================================
  * API 标识（Det 上报用）
@@ -49,6 +74,14 @@ typedef uint8 Fvm_CheckResultType;
 #define FVM_API_GET_COUNTER         ((uint8)0x05U)
 #define FVM_API_SYNC_FRESHNESS      ((uint8)0x06U)
 #define FVM_API_CHECK_FRESHNESS     ((uint8)0x07U)
+#define FVM_API_GET_AND_INCREMENT   ((uint8)0x08U)
+#define FVM_API_GET_LOCAL_VALUE     ((uint8)0x09U)
+#define FVM_API_UPDATE_LOCAL_VALUE  ((uint8)0x0AU)
+#define FVM_API_CHECK_VALUE         ((uint8)0x0BU)
+#define FVM_API_SYNC_VALUE          ((uint8)0x0CU)
+#define FVM_API_SET_CONFIG          ((uint8)0x0DU)
+#define FVM_API_GET_CONFIG          ((uint8)0x0EU)
+#define FVM_API_GET_STATISTICS      ((uint8)0x0FU)
 
 /**
  * @brief  初始化新鲜度管理器：发起 NvM 恢复请求，复位抗重放窗口。
@@ -112,6 +145,44 @@ Std_ReturnType Fvm_CheckFreshnessValue(uint16 pduId, uint32 value,
  * @param  versioninfo 输出缓冲，空指针时上报 Det。
  */
 void Fvm_GetVersionInfo(Std_VersionInfoType *versioninfo);
+
+/*==============================================================================
+ * 扩展接口（规范对齐的新鲜度管理 API）
+ *============================================================================*/
+
+/** @brief 原子获取当前新鲜度值并递增计数器（发送侧）。 */
+Std_ReturnType Fvm_GetAndIncrement(uint32 fvmId, uint32 *pValue);
+
+/** @brief 读取接收侧本地已接受的新鲜度值。 */
+uint32 Fvm_GetLocalValue(uint32 fvmId);
+
+/** @brief 更新接收侧本地已接受的新鲜度值。 */
+void Fvm_UpdateLocalValue(uint32 fvmId, uint32 newValue);
+
+/** @brief 抗重放检查：TRUE 表示值可接受并已更新窗口。 */
+boolean Fvm_CheckFreshness(uint32 fvmId, uint32 rxValue);
+
+/** @brief 跨节点新鲜度同步（仅前向推进）。 */
+void Fvm_SyncValue(uint32 fvmId, uint32 syncValue);
+
+/** @brief 带最大前向差值的抗重放检查（供 SecOC 配置使用）。 */
+Std_ReturnType Fvm_CheckFreshnessValueEx(uint16 pduId, uint32 value,
+                                         uint32 maxGap,
+                                         Fvm_CheckResultType *result);
+
+/** @brief 配置单个计数器（长度/阈值/持久化步长）。 */
+Std_ReturnType Fvm_SetConfig(uint32 fvmId, const Fvm_ConfigType *pConfig);
+
+/** @brief 读取单个计数器配置。 */
+Std_ReturnType Fvm_GetConfig(uint32 fvmId, Fvm_ConfigType *pConfig);
+
+/** @brief 读取运行统计。 */
+Std_ReturnType Fvm_GetStatistics(Fvm_StatisticsType *pStatistics);
+
+/**
+ * @brief  溢出/触发密钥更新弱钩子（目标板可覆盖）。
+ */
+void Fvm_Hal_TriggerKeyUpdate(uint32 fvmId);
 
 #ifdef __cplusplus
 }

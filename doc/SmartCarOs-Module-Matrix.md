@@ -131,14 +131,14 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| Crypto | `BSW/crypto/Crypto` | 已实现 |
-| KeyM | `BSW/crypto/KeyM` | 已实现 |
-| CryIf | `BSW/crypto/CryIf` | 已实现 |
-| Csm | `BSW/crypto/Csm` | 已实现 |
-| Fvm | `BSW/crypto/Fvm` | 已实现 |
-| SecOC | `BSW/crypto/SecOC` | 已实现 |
-| IdsM | `BSW/crypto/IdsM` | 已实现 |
-| E2E | `BSW/crypto/E2E` | 已实现 |
+| Crypto | `BSW/crypto/Crypto` | 已实现（AES-128 CTR/ECB/CBC、CMAC、HMAC-SHA256、SHA-256、CRC32、静态随机数、原始块/CMAC 接口） |
+| KeyM | `BSW/crypto/KeyM` | 已实现（加密 NV 两代原子更新、访问掩码/一次性写入、Load/Unload/Replace/Derive/Erase、统计与 HAL 钩子） |
+| CryIf | `BSW/crypto/CryIf` | 已实现（多驱动函数表/注册、KeyMap 路由、算法分派、同步/异步 Job 队列与 MainFunction） |
+| Csm | `BSW/crypto/Csm` | 已实现（Service 配置表与权限、SecOC/E2E/OTA/DIAG 服务、MAC 截断、CRC32、Job 队列兼容） |
+| Fvm | `BSW/crypto/Fvm` | 已实现（可配置长度/阈值/持久化步长、GetAndIncrement、滑动窗口/gap 抗重放、溢出触发密钥更新、NvM 基准恢复与统计） |
+| SecOC | `BSW/crypto/SecOC` | 已实现（可配置 1/2/4 字节新鲜度与 4/8/16 字节 MAC、偏移/最大差值、发送/接收保护、事件与统计） |
+| IdsM | `BSW/crypto/IdsM` | 已实现（事件参数/聚合、速率/非法 ID/总线静默/诊断规则监控、Dem/Dlt/FiM 联动、功能抑制配置） |
+| E2E | `BSW/crypto/E2E` | 已实现（Profile 01/02/03/05、CRC8/CRC16/CRC32/CMAC16、配置表、状态化计数器与丢失状态机） |
 
 ## Q. 标定与监控
 
@@ -152,10 +152,11 @@
 | 项 | 证据 | 状态 |
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
-| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（82 文件 0 失败） |
-| 主机测试 | `tests/host/test_*.c`（5 个文件） | WSL Linux gcc 运行 57 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（419 文件 0 违规） |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 文件 0 失败） |
+| 主机测试 | `tests/host/test_*.c`（7 个文件） | WSL Linux gcc 运行 78 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（423 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
+| 安全加密栈验收 | 标准向量/密钥生命周期/驱动路由异步/服务/持久化/SecOC/IdsM/E2E 状态机 | 已验证（`test_crypto_stack.c` 8 项全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

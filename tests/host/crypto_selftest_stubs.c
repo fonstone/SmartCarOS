@@ -93,6 +93,51 @@ void HostStubs_ResetNvm(void)
     g_nvmResult = 0U;
 }
 
+/**
+ * @brief  调度器/Dem/Dlt/FiM 桩（单模块自检用，不链接完整诊断栈）。
+ */
+void SchM_Enter_Exclusive(uint8 area)
+{
+    (void)area;
+}
+
+void SchM_Exit_Exclusive(uint8 area)
+{
+    (void)area;
+}
+
+boolean Dem_IsInitialized(void)
+{
+    return TRUE;
+}
+
+Std_ReturnType Dem_ReportErrorStatus(uint16 EventId, uint8 EventStatus)
+{
+    (void)EventId;
+    (void)EventStatus;
+    return E_OK;
+}
+
+boolean Dlt_IsInitialized(void)
+{
+    return FALSE;
+}
+
+Std_ReturnType Dlt_SendLogLevel(uint16 messageId, uint8 severity, uint32 value)
+{
+    (void)messageId;
+    (void)severity;
+    (void)value;
+    return E_OK;
+}
+
+Std_ReturnType FiM_SetFunctionPermission(uint16 Fid, boolean Permission)
+{
+    (void)Fid;
+    (void)Permission;
+    return E_OK;
+}
+
 /*==============================================================================
  * PduR / Com 回环
  *============================================================================*/

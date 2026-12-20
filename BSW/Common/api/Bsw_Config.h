@@ -138,8 +138,13 @@
 #define BSW_CFG_DCM_MAX_SESSION         4U
 #define BSW_CFG_SECOC_MAX_PDU           16U
 #define BSW_CFG_CSM_MAX_JOB             16U
+#define BSW_CFG_CSM_MAX_SERVICE         8U
 #define BSW_CFG_KEYM_MAX_KEY            8U
+#define BSW_CFG_CRYIF_MAX_DRV           2U
+#define BSW_CFG_CRYIF_JOB_QUEUE_DEPTH   8U
 #define BSW_CFG_E2E_MAX_PROFILE         8U
+#define BSW_CFG_E2E_MAX_FRAME_LEN       128U
+#define BSW_CFG_IDSM_MAX_MONITOR_PDU    16U
 #define BSW_CFG_XCP_MAX_DAQ_LIST        8U
 #define BSW_CFG_OS_APPLICATION_NUM      8U
 
@@ -203,6 +208,7 @@
 #define BSW_E_PARAM_LENGTH              ((uint8)0x08U)
 #define BSW_E_PARAM_STATE               ((uint8)0x09U)
 #define BSW_E_INTERNAL                  ((uint8)0x0AU)
+#define BSW_E_ACCESS_DENIED             ((uint8)0x0BU)
 
 /*==============================================================================
  * 开发错误检查辅助宏

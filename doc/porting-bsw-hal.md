@@ -45,3 +45,24 @@ PduR/CanIf PDU；通道 2/3 需显式调用 `CanNm_SetChannelMapping` /
    Flash/EEPROM 掉电中断恢复、Vbl A/B 回退与签名校验。
 3. 标准线格式 J1939：标准模式下通过 `J1939Nm_Hal_TransmitFrame` 发送
    29-bit CAN ID + 8 字节帧，紧凑模式默认兼容旧测试。
+
+## 5. 安全与加密栈
+
+| 模块 | 弱符号钩子 | 默认主机行为 | 目标板职责 |
+| --- | --- | --- | --- |
+| Crypto | `Crypto_Hal_GetEntropy(uint8 *buf, uint32 length)` | 返回 FALSE，使用静态 xorshift64* | 接入硬件 TRNG/PRNG 熵源；返回 TRUE 时由 HAL 填充缓冲区 |
+| KeyM | `KeyM_Hal_ReadBlock` / `KeyM_Hal_WriteBlock(uint16 blockId, uint8 *data, uint16 length)` | 静态模拟 NV（逻辑块 `0x40..0x4F`，每密钥两个 48 字节代次块） | 映射到 NvM/HSM/Fee 物理块；保证写失败/半写时旧代仍可读，长度必须为 `KEYM_NV_BLOCK_SIZE(48)` |
+| Fvm | `Fvm_Hal_TriggerKeyUpdate(uint32 fvmId)` | 空实现（仅统计溢出） | 触发 KeyM 密钥更新流程并复位对应新鲜度计数器 |
+| IdsM | `IdsM_Hal_Alarm(uint16 eventId)` | 空实现 | 告警灯/安全日志/OTA 安全事件上报 |
+
+安全栈接口约定：
+
+- KeyM 持久化使用 AES-ECB 包裹密钥 + CMAC 标签 + 32 位代次，`KEYM_KEY_LEN=16`；
+  量产可将 `KeyM_Hal_*` 映射到 NvM 块并通过 `KeyM_GetKeyConfig` 核对访问掩码/一次性属性。
+- SecOC 默认发送路由 PDU 10 → CanIf；`SecOC_SetPduConfig` 可配置新鲜度长度 1/2/4、
+  MAC 长度 4/8/16、偏移与 `maxFreshGap`，Csm 服务 0 默认使用密钥 1。
+- E2E Profile 05 通过 `CSM_SERVICE_SECOC_CMAC` 生成/校验 16 字节 CMAC，调用前需完成
+  KeyM/Crypto/CryIf/Csm 初始化；Profile 01/02/03 无密钥依赖。
+- IdsM 严重事件通过 `Dem_ReportErrorStatus(IDSM_DEM_EVENT_SECURITY_ATTACK)` 记录，
+  并在 Dlt 已初始化时写入日志；可选 `IdsM_SetInhibitConfig` 触发 FiM 功能抑制。
+

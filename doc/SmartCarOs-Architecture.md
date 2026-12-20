@@ -70,6 +70,20 @@ NvM_WriteBlock → 标准/立即 job 队列
      → Fls/Eep
 ```
 
+### 2.5 安全与加密
+
+```
+发送保护：应用/Com → E2E_ProtectState（计数器+CRC/CMAC）
+       → SecOC_Transmit（Fvm_GetAndIncrement 新鲜度 + Csm_SecOcGenerateMac）
+       → CryIf_MacGenerateAlg（KeyMap→驱动表→Crypto 软件/硬件驱动）
+       → PduR/CanIf
+接收校验：PduR → SecOC_RxIndication（MAC 常时间比较 + Fvm 滑动窗口/maxFreshGap）
+       → 失败：IdsM_ReportEvent → Dem 故障 / Dlt 日志 / FiM 抑制
+       → 通过：Com_RxIndication → E2E_CheckState（连续性/lost 状态机）
+密钥管理：KeyM_SetKey/ReplaceKey → 非活动代次块加密写入+CMAC+回读校验 → 切换有效代
+       → RAM 密钥槽（受保护、使用后清零）；LoadKey 按 accessMask 校验后解密恢复
+```
+
 ## 3. BSW 模块约定
 
 - 每模块 `api/<Mod>.h` + `src/<Mod>.c`，配置常量集中在 `Bsw_Config.h` 或模块内部静态表。

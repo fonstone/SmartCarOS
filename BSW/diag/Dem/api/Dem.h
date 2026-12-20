@@ -63,6 +63,11 @@ void Dem_Init(void);
 void Dem_DeInit(void);
 
 /**
+ * @brief  查询是否已初始化。
+ */
+boolean Dem_IsInitialized(void);
+
+/**
  * @brief  周期主函数：时间戳推进及脏数据持久化。
  */
 void Dem_MainFunction(void);

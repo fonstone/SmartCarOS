@@ -28,6 +28,45 @@ extern "C" {
 /** @brief 使用作业配置中的默认密钥。 */
 #define CRYIF_KEY_FROM_JOB      ((uint32)0xFFFFFFFFUL)
 
+/** @brief 算法标识（数值与 Crypto 驱动算法表一致）。 */
+#define CRYIF_ALG_AES_128_ECB   ((uint8)0U)
+#define CRYIF_ALG_AES_128_CBC   ((uint8)1U)
+#define CRYIF_ALG_AES_128_CTR   ((uint8)2U)
+#define CRYIF_ALG_AES_CMAC_128  ((uint8)3U)
+#define CRYIF_ALG_HMAC_SHA256   ((uint8)4U)
+#define CRYIF_ALG_SHA256        ((uint8)5U)
+#define CRYIF_ALG_CRC32         ((uint8)6U)
+#define CRYIF_ALG_ANY           ((uint8)7U)
+
+typedef uint8 CryIf_AlgIdType;
+
+/** @brief 驱动函数表（由 CryIf 路由调用）。 */
+typedef struct CryIf_DrvFuncType_tag {
+    Std_ReturnType (*MacGenerate)(uint32 keySlot, uint8 algId,
+                                  const uint8 *pData, uint32 Len,
+                                  uint8 *pMac, uint32 *pMacLen);
+    Std_ReturnType (*MacVerify)(uint32 keySlot, uint8 algId,
+                                const uint8 *pData, uint32 Len,
+                                const uint8 *pMac, uint32 MacLen);
+    Std_ReturnType (*Encrypt)(uint32 keySlot, uint8 algId,
+                              const uint8 *pIn, uint32 Len, uint8 *pOut);
+    Std_ReturnType (*Decrypt)(uint32 keySlot, uint8 algId,
+                              const uint8 *pIn, uint32 Len, uint8 *pOut);
+    Std_ReturnType (*HashCalculate)(const uint8 *pData, uint32 Len,
+                                    uint8 *pHash, uint32 *pHashLen);
+    Std_ReturnType (*Crc32Calculate)(const uint8 *pData, uint32 Len,
+                                     uint32 *pCrc);
+    Std_ReturnType (*RandomGenerate)(uint8 *pBuf, uint32 Len);
+} CryIf_DrvFuncType;
+
+/** @brief 密钥-驱动映射项。 */
+typedef struct CryIf_KeyMapType_tag {
+    uint32         keyId;
+    uint8          drvIdx;
+    uint32         drvKeySlot;
+    CryIf_AlgIdType algId;
+} CryIf_KeyMapType;
+
 /** @brief 作业状态。 */
 typedef uint8 CryIf_JobStatusType;
 #define CRYIF_JOB_IDLE          ((CryIf_JobStatusType)0U)
@@ -46,6 +85,18 @@ typedef uint8 CryIf_JobStatusType;
 #define CRYIF_API_DECRYPT           ((uint8)0x05U)
 #define CRYIF_API_HASH              ((uint8)0x06U)
 #define CRYIF_API_GET_JOB_STATUS    ((uint8)0x07U)
+#define CRYIF_API_HASH_CALCULATE    ((uint8)0x08U)
+#define CRYIF_API_CRC32             ((uint8)0x09U)
+#define CRYIF_API_RANDOM_GENERATE   ((uint8)0x0AU)
+#define CRYIF_API_REGISTER_DRIVER   ((uint8)0x0BU)
+#define CRYIF_API_SET_KEY_ROUTE     ((uint8)0x0CU)
+#define CRYIF_API_MAIN_FUNCTION     ((uint8)0x0DU)
+#define CRYIF_API_ASYNC_MAC_GENERATE ((uint8)0x0EU)
+#define CRYIF_API_ASYNC_MAC_VERIFY  ((uint8)0x0FU)
+#define CRYIF_API_ASYNC_ENCRYPT     ((uint8)0x10U)
+#define CRYIF_API_ASYNC_DECRYPT     ((uint8)0x11U)
+#define CRYIF_API_ASYNC_HASH        ((uint8)0x12U)
+#define CRYIF_API_GET_JOB_RESULT    ((uint8)0x13U)
 
 /**
  * @brief  初始化密码接口层，复位所有作业状态。
@@ -122,6 +173,88 @@ Std_ReturnType CryIf_Hash(uint32 jobId, uint32 keyId, const uint8 *data,
  * @return CRYIF_JOB_* 状态值；非法作业号返回 CRYIF_JOB_IDLE。
  */
 CryIf_JobStatusType CryIf_GetJobStatus(uint32 jobId);
+
+/*==============================================================================
+ * 扩展接口（算法分派 / 多驱动 / 密钥映射 / 异步作业）
+ *============================================================================*/
+
+/** @brief 注册/替换指定驱动索引的函数表（静态存储，无动态内存）。 */
+Std_ReturnType CryIf_RegisterDriver(uint8 drvIdx,
+                                    const CryIf_DrvFuncType *pDrvFuncs);
+
+/** @brief 配置密钥路由（keyId -> 驱动/驱动密钥槽/算法）。 */
+Std_ReturnType CryIf_SetKeyRoute(uint32 keyId, uint8 drvIdx,
+                                 uint32 drvKeySlot, CryIf_AlgIdType algId);
+
+/** @brief 按指定算法生成 MAC（algId=ANY 时采用密钥映射/默认算法）。 */
+Std_ReturnType CryIf_MacGenerateAlg(uint32 jobId, uint32 keyId,
+                                    CryIf_AlgIdType algId, const uint8 *data,
+                                    uint32 length, uint8 *mac,
+                                    uint32 *macLength);
+
+/** @brief 按指定算法校验 MAC。 */
+Std_ReturnType CryIf_MacVerifyAlg(uint32 jobId, uint32 keyId,
+                                  CryIf_AlgIdType algId, const uint8 *data,
+                                  uint32 length, const uint8 *mac,
+                                  uint32 macLength);
+
+/** @brief 按指定算法对称加密。 */
+Std_ReturnType CryIf_EncryptAlg(uint32 jobId, uint32 keyId,
+                                CryIf_AlgIdType algId, const uint8 *plain,
+                                uint32 length, uint8 *cipher);
+
+/** @brief 按指定算法对称解密。 */
+Std_ReturnType CryIf_DecryptAlg(uint32 jobId, uint32 keyId,
+                                CryIf_AlgIdType algId, const uint8 *cipher,
+                                uint32 length, uint8 *plain);
+
+/** @brief 无作业哈希计算（SHA-256，输出 32 字节）。 */
+Std_ReturnType CryIf_HashCalculate(const uint8 *data, uint32 length,
+                                   uint8 *digest);
+
+/** @brief CRC32 计算。 */
+Std_ReturnType CryIf_Crc32(const uint8 *data, uint32 length, uint32 *crc);
+
+/** @brief 随机数生成。 */
+Std_ReturnType CryIf_RandomGenerate(uint8 *buf, uint32 length);
+
+/** @brief 提交异步 MAC 生成作业（输出 16 字节 CMAC）。 */
+Std_ReturnType CryIf_AsyncMacGenerate(uint32 jobId, uint32 keyId,
+                                      const uint8 *data, uint32 length,
+                                      uint8 *mac);
+
+/** @brief 提交异步 MAC 生成作业（显式算法与长度）。 */
+Std_ReturnType CryIf_AsyncMacGenerateEx(uint32 jobId, uint32 keyId,
+                                        CryIf_AlgIdType algId,
+                                        const uint8 *data, uint32 length,
+                                        uint8 *mac, uint32 *macLength);
+
+/** @brief 提交异步 MAC 校验作业。 */
+Std_ReturnType CryIf_AsyncMacVerify(uint32 jobId, uint32 keyId,
+                                    CryIf_AlgIdType algId, const uint8 *data,
+                                    uint32 length, const uint8 *mac,
+                                    uint32 macLength);
+
+/** @brief 提交异步加密作业。 */
+Std_ReturnType CryIf_AsyncEncrypt(uint32 jobId, uint32 keyId,
+                                  CryIf_AlgIdType algId, const uint8 *plain,
+                                  uint32 length, uint8 *cipher);
+
+/** @brief 提交异步解密作业。 */
+Std_ReturnType CryIf_AsyncDecrypt(uint32 jobId, uint32 keyId,
+                                  CryIf_AlgIdType algId, const uint8 *cipher,
+                                  uint32 length, uint8 *plain);
+
+/** @brief 提交异步哈希作业。 */
+Std_ReturnType CryIf_AsyncHash(uint32 jobId, uint32 keyId,
+                               const uint8 *data, uint32 length, uint8 *digest,
+                               uint32 *digestLength);
+
+/** @brief 异步作业主函数：每次推进一条队列作业。 */
+void CryIf_MainFunction(void);
+
+/** @brief 读取异步/同步作业结果：仅 CRYIF_JOB_OK 返回 E_OK。 */
+Std_ReturnType CryIf_GetJobResult(uint32 jobId);
 
 /**
  * @brief  读取模块版本信息。

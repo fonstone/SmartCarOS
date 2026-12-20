@@ -9,6 +9,7 @@
  * @code
  *   gcc -std=c99 -Wall -Wextra \
  *       -I BSW/Common/api -I LIB/MemMap -I BSW/com/PduR/api \
+ *       -I BSW/diag/Dem/api -I BSW/diag/Dlt/api -I BSW/diag/FiM/api \
  *       -I BSW/crypto/Crypto/api -I BSW/crypto/KeyM/api \
  *       -I BSW/crypto/CryIf/api -I BSW/crypto/Csm/api \
  *       -I BSW/crypto/Fvm/api -I BSW/crypto/SecOC/api \
