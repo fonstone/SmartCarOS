@@ -14,6 +14,7 @@ void run_comm_stack_tests(void);
 void run_nm_stack_tests(void);
 void run_diag_stack_tests(void);
 void run_crypto_stack_tests(void);
+void run_cal_stack_tests(void);
 void run_deferred_items_tests(void);
 
 int main(void)
@@ -24,6 +25,7 @@ int main(void)
     run_nm_stack_tests();
     run_diag_stack_tests();
     run_crypto_stack_tests();
+    run_cal_stack_tests();
     run_deferred_items_tests();
 
     printf("\n%d tests, %d failure(s)\n", Test_Total, Test_Failed);

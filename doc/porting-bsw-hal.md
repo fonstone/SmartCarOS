@@ -66,3 +66,21 @@ PduR/CanIf PDU；通道 2/3 需显式调用 `CanNm_SetChannelMapping` /
 - IdsM 严重事件通过 `Dem_ReportErrorStatus(IDSM_DEM_EVENT_SECURITY_ATTACK)` 记录，
   并在 Dlt 已初始化时写入日志；可选 `IdsM_SetInhibitConfig` 触发 FiM 功能抑制。
 
+## 6. 标定与监控栈
+
+| 模块 | 弱符号钩子 | 默认主机行为 | 目标板职责 |
+| --- | --- | --- | --- |
+| Xcp | `Xcp_Hal_Transmit(PduIdType, const PduInfoType *)` | 直接返回 E_OK（不驱动总线） | 映射到 PduR/CanIf（CAN，<=8 字节）或 SoAd/UDP 5555（以太网，<=1500 字节）；回包走 CAN/Eth 回调 |
+| Scm（OS 基线） | `Scm_Hal_GetTotalTicks` / `Scm_Hal_GetIdleTicks` / `Scm_Hal_GetIsrCount` / `Scm_Hal_GetTaskStackUsage` / `Scm_Hal_GetTaskStackSize` / `Scm_Hal_GetIsrStackUsageBytes` / `Scm_Hal_GetIsrStackSize` | 确定性模拟值 | 对接 OS 内核 tick/栈哨兵/中断与任务计数 |
+| Scm（调度/时间） | `Scm_Hal_GetContextSwitchCount` / `Scm_Hal_GetReadyQueueMax` / `Scm_Hal_GetPreemptionCount` / `Scm_Hal_GetPriorityInversionCount` / `Scm_Hal_GetMaxScheduleLatencyUs` / `Scm_Hal_GetTimeUs` | 确定性模拟值/100us 递增 | 对接调度器钩子与高分辨率计时器；内核可直接调用 `Scm_GetTaskSwitchIn/Out` 等钩子 |
+| Scm（持久化） | `Scm_Hal_NvRead` / `Scm_Hal_NvWrite(uint8 *, uint16)` | 静态模拟 NV 96 字节映像 | 映射到 NvM 块/Fee；长度固定 `SCM_NV_IMAGE_SIZE(96)` |
+
+标定与监控接口约定：
+
+- Xcp 内存区域 `0x10000000`（标定页 2x256）、`0x20000000`（PGM A/B 暂存区 2x256）为内建映射；
+  `Xcp_RegisterMemoryRegion` 可注册其他只读/可写区域，只读区域写入返回 `XCP_ERR_WRITE_PROTECTED`。
+- Xcp 传输层由 `Xcp_SetTransport` 选择；CONNECT 响应的 MAX_CTO/MAX_DTO 在 CAN 为 8，在以太网为 255。
+- Scm 统计区基址 `SCM_XCP_BASE_ADDRESS(0x30000000)` 通过 `Scm_BindXcp` 注册为只读，EcuM 初始化时自动完成绑定；
+  统计区布局为 `Scm_StatisticsType`，包含 CPU 千分比峰值、任务/ISR 次数与峰值、栈峰值和故障计数。
+- Scm 阈值告警通过 Dlt 事件 `0x0501..0x0510` 与 Dem 事件 8..11 上报；告警仅在越过阈值/状态切换时触发，避免重复刷屏。
+

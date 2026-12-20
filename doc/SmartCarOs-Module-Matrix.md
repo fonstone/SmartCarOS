@@ -144,8 +144,8 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| Xcp | `BSW/cal/Xcp` | 已实现 |
-| Scm | `BSW/cal/Scm` | 已实现 |
+| Xcp | `BSW/cal/Xcp` | 已实现（CAN/Eth 双传输、会话/资源/诊断互斥、种子密钥、标定页/MTA、周期/事件 DAQ/时间戳、PGM A/B 双区/CRC32 校验、只读指标映射与统计） |
+| Scm | `BSW/cal/Scm` | 已实现（CPU/任务/ISR/栈/调度指标、内核钩子、Dlt/Dem 阈值告警、NvM 峰值/故障持久化、XCP 只读指标区） |
 
 ## R. 集成验收
 
@@ -153,10 +153,11 @@
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
 | BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 文件 0 失败） |
-| 主机测试 | `tests/host/test_*.c`（7 个文件） | WSL Linux gcc 运行 78 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（423 文件 0 违规） |
+| 主机测试 | `tests/host/test_*.c`（8 个文件） | WSL Linux gcc 运行 82 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（424 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
 | 安全加密栈验收 | 标准向量/密钥生命周期/驱动路由异步/服务/持久化/SecOC/IdsM/E2E 状态机 | 已验证（`test_crypto_stack.c` 8 项全通过） |
+| 标定与监控栈验收 | 会话安全/资源互斥/标定页/传输切换、DAQ 周期与事件/时间戳、PGM A/B 双区/CRC32、Scm 指标/告警/持久化/XCP 映射 | 已验证（`test_cal_stack.c` 4 项全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

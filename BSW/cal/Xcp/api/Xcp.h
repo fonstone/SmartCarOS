@@ -92,6 +92,7 @@ extern "C" {
 #define XCP_CMD_PROGRAM_CLEAR           ((uint8)0xD1U)
 #define XCP_CMD_PROGRAM                 ((uint8)0xD0U)
 #define XCP_CMD_PROGRAM_RESET           ((uint8)0xCFU)
+#define XCP_CMD_PROGRAM_VERIFY          ((uint8)0xCEU)
 
 /*==============================================================================
  * 错误码（否定响应携带）
@@ -135,10 +136,16 @@ extern "C" {
 /*==============================================================================
  * 规模配置
  *============================================================================*/
-/** @brief 命令通道最大报文长度（字节）。 */
+/** @brief 命令通道最大报文长度（字节，CAN CTO）。 */
 #define XCP_MAX_CTO                     ((uint8)8U)
-/** @brief 数据通道最大报文长度（字节）。 */
+/** @brief 数据通道最大报文长度（字节，CAN DTO）。 */
 #define XCP_MAX_DTO                     ((uint8)8U)
+/** @brief 以太网 XCP 单帧最大长度（字节）。 */
+#define XCP_MAX_FRAME_LEN               ((uint16)1500U)
+/** @brief 以太网 XCP 标准 UDP 端口。 */
+#define XCP_ETH_UDP_PORT                ((uint16)5555U)
+/** @brief 单次 DAQ 时间戳字段长度（字节）。 */
+#define XCP_DAQ_TIMESTAMP_LEN           ((uint8)4U)
 /** @brief DAQ 列表数量。 */
 #define XCP_DAQ_LIST_COUNT              ((uint8)BSW_CFG_XCP_MAX_DAQ_LIST)
 /** @brief 每个 DAQ 列表的条目数量。 */
@@ -183,15 +190,29 @@ extern "C" {
 /*==============================================================================
  * 数据类型
  *============================================================================*/
+/** @brief 单个 DAQ 条目的地址扩展段（兼容字段，默认 0）。 */
+typedef uint8 Xcp_AddrExtType;
+
+/** @brief 传输层类型。 */
+typedef uint8 Xcp_TransportType;
+#define XCP_TRANSPORT_CAN               ((Xcp_TransportType)0U)
+#define XCP_TRANSPORT_ETH               ((Xcp_TransportType)1U)
+
+/** @brief 会话状态。 */
+#define XCP_SESSION_DISCONNECTED        ((uint8)0U)
+#define XCP_SESSION_CONNECTED           ((uint8)1U)
+#define XCP_SESSION_PGM_ACTIVE          ((uint8)2U)
+
 /** @brief DAQ 条目：一个被周期采样的标定量。 */
 typedef struct Xcp_DaqEntryType_tag {
     uint32  address;        /**< 标定量地址。 */
     uint8   size;           /**< 字节数（1..4）。 */
     uint8   bitOffset;      /**< DTO 内位偏移（要求 8 位对齐）。 */
     boolean used;           /**< 条目已配置。 */
+    Xcp_AddrExtType addrExt; /**< 地址扩展段。 */
 } Xcp_DaqEntryType;
 
-/** @brief DAQ 列表：最多 16 个条目，按事件通道采样。 */
+/** @brief DAQ 列表：最多 16 个条目，按周期或事件通道采样。 */
 typedef struct Xcp_DaqListType_tag {
     Xcp_DaqEntryType entries[XCP_DAQ_ENTRY_COUNT];  /**< 条目配置。 */
     uint32  samples[XCP_DAQ_ENTRY_COUNT];           /**< 最近一次采样值。 */
@@ -204,7 +225,34 @@ typedef struct Xcp_DaqListType_tag {
     uint8   cycleCounter;                           /**< 分频计数。 */
     boolean selected;                               /**< 已被同步选中。 */
     boolean running;                                /**< 正在运行。 */
+    uint16  cycleTimeMs;                            /**< 周期（ms），0=事件触发。 */
+    uint16  cycleTimerMs;                           /**< 周期计时器（ms）。 */
+    boolean enableTimestamp;                        /**< 是否附加时间戳。 */
+    boolean periodicEnabled;                        /**< 周期/主函数触发使能。 */
+    uint32  timestamp;                              /**< 最近一次采样时间戳。 */
 } Xcp_DaqListType;
+
+/** @brief DAQ 列表运行配置（周期/事件/优先级/时间戳）。 */
+typedef struct Xcp_DaqListConfigType_tag {
+    uint16  cycleTimeMs;    /**< 周期触发周期（ms），0 表示仅事件触发。 */
+    uint16  eventChannel;   /**< 事件触发通道号。 */
+    uint8   prescaler;      /**< 主函数周期分频系数（1..255）。 */
+    uint8   priority;       /**< 列表优先级。 */
+    boolean enableTimestamp; /**< 是否在 DTO 尾部附加 4 字节时间戳。 */
+} Xcp_DaqListConfigType;
+
+/** @brief XCP 运行统计。 */
+typedef struct Xcp_StatisticsType_tag {
+    uint32 RxCommands;
+    uint32 TxResponses;
+    uint32 TxErrors;
+    uint32 DaqFrames;
+    uint32 DaqTriggered;
+    uint32 ProgramOps;
+    uint32 VerifyOps;
+    uint32 UnlockFails;
+    uint32 ProtectedRejects;
+} Xcp_StatisticsType;
 
 /*==============================================================================
  * 公开 API
@@ -282,6 +330,92 @@ Std_ReturnType Xcp_StopDaq(uint16 listId);
  * @return 采样值；参数非法时返回 0。
  */
 uint32 Xcp_GetDaqSample(uint16 listId, uint8 index);
+
+/*==============================================================================
+ * 扩展 API：传输层 / 内存映射 / 资源保护 / DAQ / PGM / 统计
+ *============================================================================*/
+/** @brief 选择当前 XCP 传输层（CAN/Ethernet）。 */
+Std_ReturnType Xcp_SetTransport(Xcp_TransportType transport);
+/** @brief 读取当前传输层类型。 */
+Std_ReturnType Xcp_GetTransport(Xcp_TransportType *pTransport);
+
+/** @brief CAN 接收回调（CTO 最大 8 字节）。 */
+void Xcp_CanRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+/** @brief 以太网接收回调（CTO 最大 1500 字节）。 */
+void Xcp_EthRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+/** @brief 规范兼容命名别名：CAN 接收回调。 */
+void XcpCan_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+/** @brief 规范兼容命名别名：以太网接收回调。 */
+void XcpEth_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
+/** @brief CAN 发送接口（校验帧长 <=8）。 */
+Std_ReturnType XcpCan_Send(const uint8 *pData, uint16 Len);
+/** @brief 以太网发送接口（校验帧长 <=1500）。 */
+Std_ReturnType XcpEth_Send(const uint8 *pData, uint16 Len);
+/** @brief 按当前选定传输层发送原始 XCP 报文。 */
+Std_ReturnType Xcp_TransportSend(const uint8 *pData, uint16 Len);
+
+/** @brief 注册可读写/只读内存区域（供标定或监控指标映射）。 */
+Std_ReturnType Xcp_RegisterMemoryRegion(uint32 BaseAddress, uint32 Length,
+                                        uint8 *pMemory, boolean Writable,
+                                        Xcp_AddrExtType AddrExt);
+/** @brief 注销指定基址的内存区域。 */
+Std_ReturnType Xcp_UnregisterMemoryRegion(uint32 BaseAddress);
+/** @brief 清空运行期内存区域注册表。 */
+void Xcp_ClearMemoryRegions(void);
+/** @brief 通用内存读取（标定页/编程区/注册区域）。 */
+Std_ReturnType Xcp_MemoryRead(uint32 Address, Xcp_AddrExtType AddrExt,
+                              uint8 *pData, uint16 Length);
+/** @brief 通用内存写入（只读区域返回 E_NOT_OK）。 */
+Std_ReturnType Xcp_MemoryWrite(uint32 Address, Xcp_AddrExtType AddrExt,
+                               const uint8 *pData, uint16 Length);
+/** @brief 设置 MTA 地址与扩展段。 */
+Std_ReturnType Xcp_SetMta(uint32 Address, Xcp_AddrExtType AddrExt);
+/** @brief 读取 MTA 地址与扩展段。 */
+Std_ReturnType Xcp_GetMta(uint32 *pAddress, Xcp_AddrExtType *pAddrExt);
+/** @brief 读取当前活动标定页。 */
+Std_ReturnType Xcp_GetCalibrationPage(uint8 *pPage);
+/** @brief 读取当前资源保护状态位（仍受保护资源）。 */
+Std_ReturnType Xcp_GetProtectionStatus(uint8 *pMask);
+/** @brief 读取会话状态（XCP_SESSION_*）。 */
+Std_ReturnType Xcp_GetSessionState(uint8 *pState);
+/** @brief 读取运行统计。 */
+Std_ReturnType Xcp_GetStatistics(Xcp_StatisticsType *pStats);
+/** @brief 显式锁定指定资源（位掩码 XCP_RESOURCE_*）。 */
+Std_ReturnType Xcp_LockResources(uint8 ResourceMask);
+/** @brief 诊断会话互斥锁：TRUE 时拒绝 CAL/PGM/DAQ 受保护命令。 */
+Std_ReturnType Xcp_SetDiagLock(boolean Lock);
+/** @brief 读取诊断会话互斥锁状态。 */
+Std_ReturnType Xcp_GetDiagLock(boolean *pLock);
+
+/** @brief 配置 DAQ 列表的周期/事件/分频/优先级/时间戳。 */
+Std_ReturnType Xcp_ConfigureDaqList(uint16 ListId,
+                                    const Xcp_DaqListConfigType *pConfig);
+/** @brief 读取 DAQ 列表运行配置。 */
+Std_ReturnType Xcp_GetDaqListConfig(uint16 ListId,
+                                    Xcp_DaqListConfigType *pConfig);
+/** @brief 配置 DAQ 列表条目（等价于 SET_DAQ_PTR + WRITE_DAQ）。 */
+Std_ReturnType Xcp_DaqSetEntry(uint16 ListId, uint8 EntryIndex,
+                               uint32 Address, uint8 Size, uint8 BitOffset,
+                               Xcp_AddrExtType AddrExt);
+/** @brief 事件触发：立即采样并发送匹配事件通道的运行中 DAQ 列表。 */
+void Xcp_Daq_TriggerEvent(uint8 EventChannel);
+
+/** @brief 进入编程模式并清空暂存区（需已解锁 PGM 资源）。 */
+Std_ReturnType Xcp_ProgramStart(void);
+/** @brief 擦除暂存编程区全部或指定范围。 */
+Std_ReturnType Xcp_ProgramClear(uint32 Address, uint32 Length);
+/** @brief 从当前 MTA 向暂存区写入数据并推进 MTA。 */
+Std_ReturnType Xcp_ProgramData(const uint8 *pData, uint8 Length);
+/** @brief 校验暂存区 CRC32，pValid 输出是否匹配期望值。 */
+Std_ReturnType Xcp_ProgramVerify(uint32 ExpectedCrc, boolean *pValid);
+/** @brief 退出编程模式并原子切换暂存区为有效区。 */
+Std_ReturnType Xcp_ProgramReset(void);
+/** @brief 读取编程区数据（Staging TRUE 读暂存区，FALSE 读有效区）。 */
+Std_ReturnType Xcp_ProgramRead(uint32 Address, boolean Staging,
+                               uint8 *pData, uint16 Length);
+/** @brief 查询编程状态、校验标记与当前有效区编号。 */
+Std_ReturnType Xcp_GetProgramStatus(boolean *pProgramming, boolean *pVerified,
+                                    uint8 *pActiveBank);
 
 /** @brief 读取版本信息。 */
 void Xcp_GetVersionInfo(Std_VersionInfoType *versioninfo);

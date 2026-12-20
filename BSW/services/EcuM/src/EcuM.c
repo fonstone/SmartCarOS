@@ -188,6 +188,7 @@ void EcuM_Init(void)
     /* 标定与监控。 */
     Xcp_Init();
     Scm_Init();
+    (void)Scm_BindXcp();
 
     (void)SchM_Init();
     Det_Start();

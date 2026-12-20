@@ -146,6 +146,7 @@
 #define BSW_CFG_E2E_MAX_FRAME_LEN       128U
 #define BSW_CFG_IDSM_MAX_MONITOR_PDU    16U
 #define BSW_CFG_XCP_MAX_DAQ_LIST        8U
+#define BSW_CFG_XCP_MAX_MEM_REGION       8U
 #define BSW_CFG_OS_APPLICATION_NUM      8U
 
 /*==============================================================================

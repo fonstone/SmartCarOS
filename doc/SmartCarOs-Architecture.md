@@ -84,6 +84,17 @@ NvM_WriteBlock → 标准/立即 job 队列
        → RAM 密钥槽（受保护、使用后清零）；LoadKey 按 accessMask 校验后解密恢复
 ```
 
+### 2.6 标定与监控
+
+```
+标定/采集：标定工具 → Xcp_Hal_Transmit ↔ Xcp_CanRxIndication/Xcp_EthRxIndication
+       → 会话/资源/诊断互斥保护 → 标定页/MTA/内存区域读写
+       → DAQ 周期计时或 Xcp_Daq_TriggerEvent 采样 → DTO（可选时间戳）
+       → PGM 暂存区 PROGRAM → CRC32 校验 → A/B 切换有效区（旧区保留）
+监控采集：OS 钩子/Scm_Hal_* → CPU/任务/ISR/栈/调度统计 → 阈值 Dlt/Dem 告警
+       → NvM 峰值/故障保存；Scm_BindXcp 注册只读指标区供 XCP 实时读取
+```
+
 ## 3. BSW 模块约定
 
 - 每模块 `api/<Mod>.h` + `src/<Mod>.c`，配置常量集中在 `Bsw_Config.h` 或模块内部静态表。
