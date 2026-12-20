@@ -1,6 +1,5 @@
 # SmartCarOs 主机测试。
-#
-# 无交叉工具链时，直接用主机 gcc 构建 LIB + BSW 并运行单元测试。
+# 无交叉工具链时，直接用主机 gcc 构建 LIB + BSW + OS 启动/关机内核并运行单元测试。
 
 file(GLOB SMARTCAROS_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/host/test_*.c"
@@ -11,9 +10,37 @@ if(NOT SMARTCAROS_TEST_SOURCES)
     return()
 endif()
 
-add_executable(smartcaros_host_tests ${SMARTCAROS_TEST_SOURCES})
+set(SMARTCAROS_OS_HOST_SOURCES
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_os_start_and_down_kernel.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_api_osek.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_scheduler.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_partitioned.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_counter.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_alarm.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_schedule_table.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_protection.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_spinlock.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_ioc.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_entry_points.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_change_context.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_activation_cb.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_stack_monitoring.c"
+)
+
+add_executable(smartcaros_host_tests
+    ${SMARTCAROS_TEST_SOURCES}
+    ${SMARTCAROS_OS_HOST_SOURCES}
+)
 target_include_directories(smartcaros_host_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/host
+    ${CMAKE_CURRENT_SOURCE_DIR}/host/os_arch
+    ${CMAKE_SOURCE_DIR}/LIB/bmc
+    ${CMAKE_SOURCE_DIR}/LIB/MemMap
+    ${CMAKE_SOURCE_DIR}/pkg/kernel/oo
+    ${CMAKE_SOURCE_DIR}/pkg/std/kernel
+    ${CMAKE_SOURCE_DIR}/pkg/common/cfg
+    ${CMAKE_SOURCE_DIR}/pkg/common/compilers
+    ${CMAKE_SOURCE_DIR}/pkg/common/utils
 )
 target_link_libraries(smartcaros_host_tests PRIVATE smartcaros_bsw)
 target_compile_features(smartcaros_host_tests PRIVATE c_std_99)

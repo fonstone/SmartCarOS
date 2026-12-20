@@ -62,6 +62,49 @@
 #endif /* !OSEE_APPMODE_TYPE */
 typedef OSEE_APPMODE_TYPE                       AppModeType;
 #define INVALID_APPMODE                         ((AppModeType)-1)
+#ifndef DONOTCARE
+#define DONOTCARE                               ((AppModeType)-2)
+#endif /* !DONOTCARE */
+#ifndef APP_MODE_NUM
+#if (defined(OSEE_APP_MODE_NUM))
+#define APP_MODE_NUM                            ((AppModeType)OSEE_APP_MODE_NUM)
+#else
+#define APP_MODE_NUM                            ((AppModeType)8U)
+#endif /* OSEE_APP_MODE_NUM */
+#endif /* !APP_MODE_NUM */
+
+#if (!defined(TRUE))
+#define TRUE                                    1
+#endif /* !TRUE */
+#if (!defined(FALSE))
+#define FALSE                                   0
+#endif /* !FALSE */
+
+/* AUTOSAR CP OS life-cycle state shared by the kernel and each core. */
+typedef enum OsEE_state_tag {
+  OS_STATE_UNINITIALIZED = 0,
+  OS_STATE_INITIALIZED,
+  OS_STATE_STARTING,
+  OS_STATE_STARTED,
+  OS_STATE_SHUTDOWN
+} OsEE_StateType;
+
+/* Idle task low-power modes (ControlIdle). */
+typedef enum OsEE_idle_mode_tag {
+  IDLE_NO_HALT = 0,
+  IDLE_CPU_HALT
+} IdleModeType;
+
+#ifndef PRIO_IDLE
+#define PRIO_IDLE                               ((TaskPrio)0U)
+#endif /* !PRIO_IDLE */
+
+#ifndef STD_TYPES_H
+#ifndef OSEE_STD_RETURN_TYPE_DEFINED
+#define OSEE_STD_RETURN_TYPE_DEFINED
+typedef uint8_t Std_ReturnType;
+#endif /* !OSEE_STD_RETURN_TYPE_DEFINED */
+#endif /* !STD_TYPES_H */
 
 #if (!defined(OSEE_TASK_ID_TYPE))
 #define OSEE_TASK_ID_TYPE                       VAR(OsEE_reg, TYPEDEF)
@@ -269,6 +312,10 @@ typedef OsEE_status_type                            StatusType;
 
 #endif  /* !STATUSTYPEDEFINED */
 
+#ifndef E_OS_INIT_FAILED
+#define E_OS_INIT_FAILED                            E_OS_SYS_INIT
+#endif /* !E_OS_INIT_FAILED */
+
 /* TODO: A union is needed to hold the generic opaque function parameter,
  *       moreover in addition to the deviation for the union, probably MISRA
  *       will require something more "types aware" but actually this is just
@@ -367,6 +414,7 @@ typedef enum OsEE_service_id_type_tag {
   OSId_Action_Exit,                                 /* (63) */
 /* Special value to flag an error happened in a Kernel internal service */
   OSId_Kernel,                                      /* (64) */
+  OSServiceId_ControlIdle,                          /* (65) */
   OsId_Invalid  = (-1)
 } OsEE_service_id_type;
 

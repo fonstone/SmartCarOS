@@ -60,6 +60,7 @@
 #include "ee_get_kernel_and_core.h"
 #include "ee_scheduler.h"
 #include "ee_std.h"
+#include "ee_os_start_and_down_kernel.h"
 
 #if (defined(OSEE_HAS_TIMING_PROTECTION))
 #include "ee_oo_tp.h"

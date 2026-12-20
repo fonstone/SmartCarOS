@@ -85,12 +85,13 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 88 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| 语法扫描 | `tools/check_syntax.ps1`：83 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：424 文件，0 违规 |
-| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
+| BSW 全量编译+链接 | 103 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：83 个 LIB/BSW + 14 个 OS 内核文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：438 文件，0 违规 |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：108 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 82 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 90 项全通过（含 ASan/UBSan） |
+| OS 启动与关机 | 五态状态机、KDB/CCB/Idle 数据初始化、多核三屏障、应用模式解析、StartOS 自动启动、分级关机/ControlIdle（`test_os_startup.c` 8 项通过） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
 | 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
 | 诊断栈补全 | Dcm UDS 服务/定时/安全、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 |

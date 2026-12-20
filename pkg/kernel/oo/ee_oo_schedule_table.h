@@ -63,6 +63,9 @@ typedef struct OsEE_SchedTabCBType_tag {
 /** @brief 初始化全部调度表。 */
 void osEE_schedule_table_init(void);
 
+/** @brief 停止全部调度表（关机清理）。 */
+void osEE_schedule_table_stop_all(void);
+
 /** @brief 以相对偏移启动调度表。 */
 StatusType osEE_start_schedule_table_rel(ScheduleTableType tableId, TickType offset);
 

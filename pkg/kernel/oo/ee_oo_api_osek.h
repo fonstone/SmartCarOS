@@ -165,6 +165,20 @@ FUNC(StatusType, OS_CODE)
   VAR(StatusType, AUTOMATIC) Error
 );
 
+#if (!defined(OSEE_SINGLECORE))
+FUNC(void, OS_CODE)
+  ShutdownAllCores
+(
+  VAR(StatusType, AUTOMATIC) Error
+);
+#endif /* !OSEE_SINGLECORE */
+
+FUNC(Std_ReturnType, OS_CODE)
+  ControlIdle
+(
+  VAR(IdleModeType, AUTOMATIC) IdleMode
+);
+
 #if (defined(OSEE_HAS_ALARMS))
 FUNC(StatusType, OS_CODE)
   SetRelAlarm

@@ -16,8 +16,12 @@
 #if (!defined(OSEE_SINGLECORE))
 
 #ifndef OSEE_CORE_NUMBER
+#ifdef OSEE_USED_CORES
+#define OSEE_CORE_NUMBER        OSEE_USED_CORES
+#else
 #define OSEE_CORE_NUMBER        4U
-#endif
+#endif /* OSEE_USED_CORES */
+#endif /* !OSEE_CORE_NUMBER */
 
 /** @brief 核状态。 */
 typedef uint8_t OsEE_CoreStateType;

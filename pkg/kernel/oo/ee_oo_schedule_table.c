@@ -84,6 +84,17 @@ void osEE_schedule_table_init(void)
     osEE_st_last_counter = 0U;
 }
 
+void osEE_schedule_table_stop_all(void)
+{
+    ScheduleTableType i;
+
+    for (i = 0U; i < (ScheduleTableType)OSEE_SCHEDULE_TABLE_NUMBER; ++i) {
+        osEE_st_cb[i].status = SCHEDULETABLE_STOPPED;
+        osEE_st_cb[i].nextTable = INVALID_SCHEDULE_TABLE;
+        osEE_st_cb[i].async = OSEE_FALSE;
+    }
+}
+
 StatusType osEE_start_schedule_table_rel(ScheduleTableType tableId, TickType offset)
 {
     if (tableId >= (ScheduleTableType)OSEE_SCHEDULE_TABLE_NUMBER) {

@@ -6,8 +6,9 @@
 powershell -ExecutionPolicy Bypass -File tools/build_host.ps1
 ```
 
-The script compiles `LIB`, all `BSW` modules, and `tests/host/test_*.c` into
-`build/smartcaros_tests.exe`.
+The script compiles `LIB`, all `BSW` modules, the host-side OS start/shutdown
+kernel sources (with `tests/host/os_arch` HAL stubs), and
+`tests/host/test_*.c` into `build/smartcaros_tests.exe`.
 
 ## Run
 
@@ -32,6 +33,10 @@ gcc -std=c99 -I LIB/libc -I LIB/bmc -I LIB/MemMap \
 - `test_bsw.c` — Det, Com bit packing/RX/TX chain, ComXf, IpduM, MCAL,
   StbM/Tm, WdgM, Dem debounce, NvM round-trip, Vbl, Dcm session, Scm CPU load,
   AES-CMAC RFC 4493 vector, E2E Profile 01.
+- `test_os_startup.c` — OS I1–I4: five-state machine/KDB-CCB-SN-Idle init,
+  StartOS barriers/autostart/StartupHook/checks/CPU-failure, ShutdownOS ordered
+  cleanup/ShutdownHook/invalid state, ControlIdle/Idle loop, mode resolution.
+- `test_deferred_items.c` — deferred TCP/IPv6/TLS/TP/RTPS/gPTP/storage/Vbl items.
 - `crypto_selftest.c` — standalone crypto/security suite (AES-CMAC, SHA-256,
   CTR, KeyM/CryIf/Csm, Fvm, SecOC, IdsM, E2E). It has its own `main` and is
   intentionally not matched by the `test_*.c` glob.

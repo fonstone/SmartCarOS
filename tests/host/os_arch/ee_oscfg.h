@@ -1,0 +1,35 @@
+/**
+ * @file    ee_oscfg.h
+ * @brief   Host OS test configuration (single-core, all startup features).
+ */
+
+#ifndef OSEE_OSCFG_H
+#define OSEE_OSCFG_H
+
+#define OSEE_SINGLECORE
+#define OSEE_USED_CORES 1U
+#define OSEE_HAS_COUNTERS
+#define OSEE_HAS_ALARMS
+#define OSEE_HAS_SCHEDULE_TABLES
+#define OSEE_HAS_EVENTS
+#define OSEE_HAS_RESOURCES
+#define OSEE_HAS_SPINLOCKS
+#define OSEE_HAS_IOC
+#define OSEE_HAS_MEMORY_PROTECTION
+#define OSEE_HAS_SERVICE_PROTECTION
+#define OSEE_EXTENDED_STATUS
+#define OSEE_HAS_ERRORHOOK
+#define OSEE_HAS_STARTUPHOOK
+#define OSEE_HAS_SHUTDOWNHOOK
+#define OSEE_HAS_PRETASKHOOK
+#define OSEE_HAS_POSTTASKHOOK
+#define OSEE_HAS_IDLEHOOK
+#define OSEE_HAS_AUTOSTART_TASK
+#define OSEE_HAS_AUTOSTART_TRIGGER
+#define OSEE_USEPARAMETERACCESS
+
+#define OSEE_TASK_ARRAY_SIZE        4U
+#define OSEE_SN_ARRAY_SIZE          8U
+#define OSEE_SPINLOCK_NUMBER        4U
+
+#endif /* OSEE_OSCFG_H */

@@ -44,7 +44,7 @@
 | H | SMMU | `pkg/drivers/smmu/Mm_Smmu.*` | 已实现 |
 | H | MPU/PMP | `pkg/drivers/mpu`、`pkg/drivers/pmp` | 已实现（区域表/使能/应用切换；目标区域配置需集成） |
 | H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现 |
-| I | StartOS/ShutdownOS | `ee_oo_sched_entry_points.c`、`ee_oo_api_osek.c` | 已实现（沿用） |
+| I | StartOS/ShutdownOS | `ee_os_start_and_down_kernel.*`、`ee_oo_api_osek.c` | 已实现（五态/三屏障/模式/自动启动/关机/Idle/钩子） |
 | J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（执行/到达/锁定预算） |
 | J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（事件环形缓冲） |
 | J | DFX | `pkg/std/kernel/ee_std_dfx.*`、`Scm`、`Det` | 已实现 |
@@ -152,12 +152,13 @@
 | 项 | 证据 | 状态 |
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
-| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 文件 0 失败） |
-| 主机测试 | `tests/host/test_*.c`（8 个文件） | WSL Linux gcc 运行 82 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（424 文件 0 违规） |
-| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC） | 已验证（98 文件 0 失败） |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 LIB/BSW + 14 OS 内核文件 0 失败） |
+| 主机测试 | `tests/host/test_*.c`（10 个文件，含 test_main） | WSL Linux gcc 运行 90 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（438 文件 0 违规） |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC+启动关机内核） | 已验证（108 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
 | 安全加密栈验收 | 标准向量/密钥生命周期/驱动路由异步/服务/持久化/SecOC/IdsM/E2E 状态机 | 已验证（`test_crypto_stack.c` 8 项全通过） |
 | 标定与监控栈验收 | 会话安全/资源互斥/标定页/传输切换、DAQ 周期与事件/时间戳、PGM A/B 双区/CRC32、Scm 指标/告警/持久化/XCP 映射 | 已验证（`test_cal_stack.c` 4 项全通过） |
+| OS 启动与关机验收 | I1 五态与数据初始化/I2 三屏障自动启动钩子/I3 分级关机与多核关机/I4 ControlIdle 模式解析 | 已验证（`test_os_startup.c` 8 项全通过；多核专项自测通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

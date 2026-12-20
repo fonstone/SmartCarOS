@@ -46,3 +46,43 @@ Get-ChildItem "pkg/drivers" -Recurse -Filter "*.c" | ForEach-Object {
 Write-Host ""
 Write-Host "Checked $checked file(s), $failed failure(s)"
 if ($failed -ne 0) { exit 1 }
+
+# OS start/shutdown kernel syntax check under the host test configuration.
+$osInclude = @(
+    "-I", "LIB/MemMap", "-I", "LIB/bmc",
+    "-I", "tests/host/os_arch", "-I", "tests/host",
+    "-I", "pkg/kernel/oo", "-I", "pkg/std/kernel",
+    "-I", "pkg/common/cfg", "-I", "pkg/common/compilers",
+    "-I", "pkg/common/utils"
+)
+$osSources = @(
+    "pkg/kernel/oo/ee_os_start_and_down_kernel.c",
+    "pkg/kernel/oo/ee_oo_api_osek.c",
+    "pkg/kernel/oo/ee_oo_scheduler.c",
+    "pkg/kernel/oo/ee_oo_sched_partitioned.c",
+    "pkg/kernel/oo/ee_oo_counter.c",
+    "pkg/kernel/oo/ee_oo_alarm.c",
+    "pkg/kernel/oo/ee_oo_schedule_table.c",
+    "pkg/kernel/oo/ee_oo_protection.c",
+    "pkg/kernel/oo/ee_oo_spinlock.c",
+    "pkg/kernel/oo/ee_oo_ioc.c",
+    "pkg/kernel/oo/ee_oo_sched_entry_points.c",
+    "pkg/std/kernel/ee_std_change_context.c",
+    "pkg/std/kernel/ee_std_activation_cb.c",
+    "pkg/std/kernel/ee_std_stack_monitoring.c"
+)
+
+$osChecked = 0
+$osFailed = 0
+foreach ($src in $osSources) {
+    $osChecked++
+    & gcc -B $gccBin -std=c99 -Wall -Wextra -Wshadow @osInclude -fsyntax-only $src
+    if ($LASTEXITCODE -ne 0) {
+        $osFailed++
+        Write-Host "FAILED (OS): $src" -ForegroundColor Red
+    }
+}
+
+Write-Host ""
+Write-Host "OS kernel syntax: checked $osChecked file(s), $osFailed failure(s)"
+if ($osFailed -ne 0) { exit 1 }

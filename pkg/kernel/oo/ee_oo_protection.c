@@ -138,6 +138,20 @@ void osEE_protection_init(void)
     osEE_last_protection_error = E_OK;
 }
 
+void osEE_app_shutdown_all(StatusType error)
+{
+    ApplicationType app;
+
+    (void)error;
+    for (app = 0U; app < (ApplicationType)OSEE_APPLICATION_NUMBER; ++app) {
+        if (osEE_app_db[app].shutdown_hook != NULL) {
+            osEE_app_db[app].shutdown_hook();
+        }
+        osEE_app_cb[app].state = OSEE_APP_TERMINATED;
+        osEE_hal_mp_setup_app_ranges(app, OSEE_FALSE);
+    }
+}
+
 StatusType osEE_ar_call_protection_error(StatusType error)
 {
     OsEE_ProtectionReturnType policy;

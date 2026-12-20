@@ -103,13 +103,24 @@ FUNC(void, OS_CODE)
   P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA) p_idle_tdb
 )
 {
-  P2VAR(OsEE_CTX, AUTOMATIC, OS_APPL_DATA)      p_ctx;
+  VAR(OsEE_CTX, AUTOMATIC)                      *p_ctx;
+  OsEE_SDB                                      *p_sdb;
+  OsEE_SCB                                      *p_scb;
+  OsEE_CTX                                      *p_bos;
+  OsEE_CTX                                      *p_tos;
 
-  CONSTP2VAR(OsEE_HDB, AUTOMATIC, OS_APPL_DATA) p_idle_hdb  = &p_idle_tdb->hdb;
-  CONSTP2VAR(OsEE_SDB, AUTOMATIC, OS_APPL_DATA) p_sdb       = p_idle_hdb->p_sdb;
-  CONSTP2VAR(OsEE_SCB, AUTOMATIC, OS_APPL_DATA) p_scb       = p_idle_hdb->p_scb;
-  CONSTP2VAR(OsEE_CTX, AUTOMATIC, OS_APPL_DATA) p_bos       = p_sdb->p_bos;
-  P2VAR(OsEE_CTX, AUTOMATIC, OS_APPL_DATA)      p_tos       = p_scb->p_tos;
+  if (p_idle_tdb == NULL) {
+    return;
+  }
+  p_sdb = p_idle_tdb->hdb.p_sdb;
+  p_scb = p_idle_tdb->hdb.p_scb;
+  if ((p_sdb == NULL) || (p_scb == NULL)) {
+    return;
+  }
+
+  p_bos = p_sdb->p_bos;
+  p_tos = p_scb->p_tos;
+  (void)p_ctx;
 
 #if (defined(OSEE_STD_NO_CTX_CHAIN))
   /* Cortex-M frames do not store an ERIKA p_ctx chain. */

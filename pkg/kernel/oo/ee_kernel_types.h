@@ -94,6 +94,34 @@ typedef VAR(unsigned char, TYPEDEF) OsEE_byte;
 #endif /* !OSEE_CORE_MASK_TYPE */
 typedef OSEE_CORE_MASK_TYPE                       CoreMaskType;
 
+#ifndef OSEE_CORE_NUM_TYPE
+#define OSEE_CORE_NUM_TYPE                        VAR(unsigned char, TYPEDEF)
+#endif /* !OSEE_CORE_NUM_TYPE */
+typedef OSEE_CORE_NUM_TYPE                        CoreNumType;
+
+#ifndef OSEE_BOOLEAN_TYPE
+typedef OsEE_bool                                 boolean;
+#define OSEE_BOOLEAN_TYPE                         boolean
+#endif /* !OSEE_BOOLEAN_TYPE */
+
+#ifndef OSEE_CORE_ID_MASTER
+#define OSEE_CORE_ID_MASTER                       ((CoreIdType)0U)
+#endif /* !OSEE_CORE_ID_MASTER */
+#ifndef OS_CORE_ID_MASTER
+#define OS_CORE_ID_MASTER                         OSEE_CORE_ID_MASTER
+#endif /* !OS_CORE_ID_MASTER */
+#ifndef OS_CORE_NUM
+#if (defined(OSEE_SINGLECORE))
+#define OS_CORE_NUM                               ((CoreNumType)1U)
+#elif (defined(OSEE_USED_CORES))
+#define OS_CORE_NUM                               ((CoreNumType)OSEE_USED_CORES)
+#elif (defined(OSEE_CORE_NUMBER))
+#define OS_CORE_NUM                               ((CoreNumType)OSEE_CORE_NUMBER)
+#else
+#define OS_CORE_NUM                               ((CoreNumType)4U)
+#endif /* core count selection */
+#endif /* !OS_CORE_NUM */
+
 /* Forward declarations for per-core / OS-Application runtime state. */
 typedef struct OsEE_App_tag                       OsEE_App;
 struct OsEE_CDB_tag;
@@ -105,6 +133,23 @@ struct OsEE_CDB_tag;
 typedef volatile uint32_t OsEE_spin_lock;
 #define OSEE_SPIN_LOCK_TYPE OsEE_spin_lock
 #endif
+
+/* Multicore startup/shutdown synchronization barrier.  The low bitmap
+ * (enter_mask) records cores that reached the barrier and the high bitmap
+ * (exit_mask) records cores that were released; both reuse the same storage
+ * on every barrier round. */
+typedef P2FUNC(void, OS_APPL_DATA, OsEE_barrier_cb)
+(
+  void
+);
+
+typedef struct OsEE_barrier_tag {
+  VAR(OsEE_spin_lock, TYPEDEF)                   lock;
+  VAR(CoreMaskType, TYPEDEF)                     wait_mask;
+  VAR(CoreMaskType, TYPEDEF)                     enter_mask;
+  VAR(CoreMaskType, TYPEDEF)                     exit_mask;
+  VAR(OsEE_barrier_cb, TYPEDEF)                  p_synch_cb;
+} OsEE_barrier_t;
 
 /*[OS_SWS_088] If an OS-Application makes a service call from the wrong
  * context AND is currently not inside a Category 1 ISR the Operating System
@@ -302,6 +347,7 @@ typedef struct OsEE_TriggerDB_tag {
   P2VAR(OsEE_CounterDB, TYPEDEF, OS_APPL_DATA)  p_counter_db;
 #if (defined(OSEE_COUNTER_TRIGGER_TYPES))
   VAR(OsEE_trigger_type, TYPEDEF)               type;
+  VAR(uint16_t, TYPEDEF)                         id;
 #elif (defined(OSEE_HAS_ALARMS))
   VAR(OsEE_action, TYPEDEF)                     action;
 #elif (defined(OSEE_HAS_SCHEDULE_TABLES))
@@ -389,6 +435,9 @@ typedef struct OsEE_CCB_tag {
   P2VAR(OsEE_App, TYPEDEF, OS_APPL_DATA)        p_curr_app;
   P2VAR(struct OsEE_CCB_tag, TYPEDEF, OS_APPL_DATA) p_next;
   VAR(OsEE_spin_lock, TYPEDEF)                  p_lock;
+  /* Start/shutdown state and idle power management additions. */
+  VAR(OsEE_StateType, TYPEDEF)                  coreState;
+  VAR(boolean, TYPEDEF)                         idle_halt_enable;
 } OsEE_CCB;
 
 typedef struct OsEE_CDB_tag {
@@ -411,7 +460,7 @@ typedef struct OsEE_CDB_tag {
 #if (!defined(OSEE_SINGLECORE))
   VAR(CoreIdType, TYPEDEF)                      core_id;
 #endif /* !OSEE_SINGLECORE */
-} OSEE_CONST OsEE_CDB;
+} OsEE_CDB;
 
 typedef struct OsEE_KCB_tag {
 #if (defined(OSEE_SCHEDULER_GLOBAL))
@@ -467,7 +516,19 @@ typedef struct OsEE_KDB_tag {
   /* Kernel-wide lock used by multicore builds; singlecore inlines compile
    * the lock helpers down to no-ops. */
   VAR(OsEE_spin_lock, TYPEDEF)                     p_lock;
-} OSEE_CONST OsEE_KDB;
+  /* Global kernel life-cycle state, started-core bookkeeping and barriers. */
+  VAR(OsEE_StateType, TYPEDEF)                     osState;
+  VAR(CoreMaskType, TYPEDEF)                       ar_core_mask;
+  VAR(CoreMaskType, TYPEDEF)                       ar_shutdown_mask;
+  VAR(CoreNumType, TYPEDEF)                        ar_num_core_started;
+  VAR(AppModeType, TYPEDEF)                        activeAppMode;
+  VAR(OsEE_barrier_t, TYPEDEF)                     start_barrier_1;
+  VAR(OsEE_barrier_t, TYPEDEF)                     start_barrier_2;
+  VAR(OsEE_barrier_t, TYPEDEF)                     start_barrier_3;
+  VAR(OsEE_barrier_t, TYPEDEF)                     shutdown_barrier;
+  VAR(boolean, TYPEDEF)                            initError;
+  VAR(StatusType, TYPEDEF)                         initErrorCode;
+} OsEE_KDB;
 
 #if (defined(OSEE_API_EXTENSION))
 typedef struct OsEE_sem_tag {

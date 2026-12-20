@@ -170,168 +170,7 @@ FUNC(StatusType, OS_CODE)
   VAR(AppModeType, AUTOMATIC) Mode
 )
 {
-  VAR(StatusType, AUTOMATIC)                       ev;
-  CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA) p_cdb = osEE_get_curr_core();
-  CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb = p_cdb->p_ccb;
-  CONST(OsEE_reg, AUTOMATIC) flags = osEE_begin_primitive();
-
-  osEE_lock_kernel();
-
-  if (p_ccb->os_status == OSEE_KERNEL_STOPPED) {
-    if (osEE_cpu_startos()) {
-#if (!defined(OSEE_STARTOS_RETURN))
-      CONSTP2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)
-        p_idle_tdb = p_cdb->p_idle_task;
-#endif /* !OSEE_STARTOS_RETURN */
-
-#if (defined(OSEE_API_DYNAMIC))
-      CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA)
-        p_idle_tcb = p_idle_tdb->p_tcb;
-      /* Set Idle TASK as RUNNING */
-
-      /* Fill TCB */
-      p_idle_tcb->status              = OSEE_TASK_RUNNING;
-      p_idle_tcb->current_num_of_act  = 1U;
-#if (defined(OSEE_ALLOW_TASK_MIGRATION))
-      p_idle_tcb->current_core_id     = osEE_get_curr_core_id();
-#endif /* OSEE_ALLOW_TASK_MIGRATION */
-
-      /* Fill CCB */
-      p_ccb->p_curr                   = p_idle_tdb;
-#endif /* OSEE_API_DYNAMIC */
-
-      /* GetActiveApplicationMode can be called inside StartupHook */
-      p_ccb->os_status                = OSEE_KERNEL_STARTING;
-      p_ccb->app_mode                 = Mode;
-
-      osEE_call_startup_hook(p_ccb);
-
-#if (defined(OSEE_HAS_AUTOSTART_TRIGGER))
-      {
-        VAR(MemSize, AUTOMATIC) i;
-        CONSTP2VAR(OsEE_autostart_trigger, AUTOMATIC, OS_APPL_DATA)
-          p_auto_triggers  = &(*p_cdb->p_autostart_trigger_array)[Mode];
-
-        osEE_lock_core(p_cdb);
-
-        for (i = 0U; i < p_auto_triggers->trigger_array_size; ++i) {
-          CONSTP2VAR(OsEE_autostart_trigger_info, AUTOMATIC, OS_APPL_DATA)
-            p_trigger_to_act_info = &(*p_auto_triggers->p_trigger_ptr_array)[i];
-          CONSTP2VAR(OsEE_TriggerDB, AUTOMATIC, OS_APPL_DATA)
-            p_trigger_to_act_db   = p_trigger_to_act_info->p_trigger_db;
-
-          /* TODO: Handle trigger as alarm or as schedule table */
-          (void)osEE_alarm_set_rel(
-            p_trigger_to_act_db->p_counter_db,
-            p_trigger_to_act_db,
-            p_trigger_to_act_info->increment,
-            p_trigger_to_act_info->cycle
-          );
-        }
-
-        osEE_unlock_core(p_cdb);
-      }
-#endif /* OSEE_HAS_AUTOSTART_TRIGGER */
-
-#if (defined(OSEE_HAS_AUTOSTART_TASK))
-      {
-        VAR(MemSize, AUTOMATIC) i;
-        CONSTP2VAR(OsEE_autostart_tdb, AUTOMATIC, OS_APPL_DATA)
-          p_auto_tdb  = &(*p_cdb->p_autostart_tdb_array)[Mode];
-#if (!defined(OSEE_ALLOW_TASK_MIGRATION))
-        CONSTP2VAR(OsEE_RQ, AUTOMATIC, OS_APPL_DATA)
-          p_rq        = &p_ccb->rq;
-        CONSTP2VAR(OsEE_SN *, AUTOMATIC, OS_APPL_DATA)
-          pp_free_sn  = &p_ccb->p_free_sn;
-
-        osEE_lock_core(p_cdb);
-#else
-        CONSTP2VAR(OsEE_KCB, AUTOMATIC, OS_APPL_DATA)
-          p_kcb       = &osEE_get_kernel()->p_kcb;
-        CONSTP2VAR(OsEE_RQ, AUTOMATIC, OS_APPL_DATA)
-          p_rq        = &p_kcb->rq;
-        CONSTP2VAR(OsEE_SN *, AUTOMATIC, OS_APPL_DATA)
-          pp_free_sn  = &p_ccb->p_free_sn;
-#endif /* !OSEE_ALLOW_TASK_MIGRATION */
-
-        for (i = 0U; i < p_auto_tdb->tdb_array_size; ++i) {
-          CONSTP2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)
-            p_tdb_to_act = (*p_auto_tdb->p_tdb_ptr_array)[i];
-          CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA)
-            p_tcb_to_act = p_tdb_to_act->p_tcb;
-
-          /* Mark the autostart-TASK as Activated */
-          ++p_tcb_to_act->current_num_of_act;
-          p_tcb_to_act->status = OSEE_TASK_READY;
-
-          (void)osEE_scheduler_rq_insert(
-            p_rq,
-            osEE_sn_alloc(pp_free_sn),
-            p_tdb_to_act
-          );
-        }
-
-#if (!defined(OSEE_ALLOW_TASK_MIGRATION))
-        osEE_unlock_core(p_cdb);
-#endif /* !OSEE_ALLOW_TASK_MIGRATION */
-      }
-#endif /* OSEE_HAS_AUTOSTART_TASK */
-
-      if (p_ccb->os_status == OSEE_KERNEL_STARTING) {
-        p_ccb->os_status = OSEE_KERNEL_STARTED;
-      }
-
-      osEE_unlock_kernel();
-
-#if (!defined(OSEE_STARTOS_RETURN)) && (!defined(OSEE_API_DYNAMIC))
-      if (p_ccb->os_status == OSEE_KERNEL_STARTED) {
-        osEE_idle_task_start(p_idle_tdb);
-      }
-#if (!defined(OSEE_SHUTDOWN_DO_NOT_RETURN_ON_MAIN))
-      osEE_hal_disableIRQ();
-      osEE_call_shutdown_hook(p_ccb, p_ccb->last_error);
-      while (1) {
-        ; /* Endless Loop */
-      }
-#endif /* !OSEE_SHUTDOWN_DO_NOT_RETURN_ON_MAIN */
-#elif (defined(OSEE_API_DYNAMIC))
-      if (p_ccb->os_status == OSEE_KERNEL_STARTED) {
-        if (p_cdb->p_idle_hook != NULL) {
-          osEE_idle_task_start(p_idle_tdb);
-        } /* No Autostart TASKs with dynamic API */
-      }
-#elif (defined(OSEE_HAS_AUTOSTART_TASK))
-      if (p_ccb->os_status == OSEE_KERNEL_STARTED) {
-        /* Schedule Here */
-        (void)osEE_scheduler_task_preemption_point(osEE_get_kernel(), p_cdb);
-      }
-#endif /* !OSEE_STARTOS_RETURN && !OSEE_API_DYNAMIC && !OSEE_HAS_AUTOSTART_TASK */
-
-      ev = E_OK;
-
-      if (p_ccb->os_status == OSEE_KERNEL_STARTED) {
-        /* Set-up IPL at Unmasked value in addition to IRQ enabling */
-        /* We always use abstract priorities. 0 is the lowest virtual priority,
-           this means ISR2 unmasked, for sure. */
-        osEE_hal_set_ipl(0U);
-        /* OS started correctly: Enable IRQ */
-        osEE_hal_enableIRQ();
-      }
-    } else {
-      osEE_unlock_kernel();
-      ev = E_OS_SYS_INIT;
-    }
-  } else {
-    osEE_unlock_kernel();
-    ev = E_OS_ACCESS;
-  }
-
-  if (ev != E_OK) {
-    osEE_set_service_id(p_ccb, OSServiceId_StartOS);
-    osEE_call_error_hook(p_ccb, ev);
-    osEE_end_primitive(flags);
-  }
-  return ev;
+  return osEE_StartOS(Mode);
 }
 
 FUNC(AppModeType, OS_CODE)
@@ -344,7 +183,7 @@ FUNC(AppModeType, OS_CODE)
   CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA)
     p_ccb = osEE_get_curr_core()->p_ccb;
 
-  if (p_ccb->os_status >= OSEE_KERNEL_STARTING) {
+  if (p_ccb->coreState >= OS_STATE_STARTING) {
     app_mode = p_ccb->app_mode;
   } else {
     app_mode = INVALID_APPMODE;
@@ -766,40 +605,7 @@ FUNC(StatusType, OS_CODE)
   VAR(StatusType, AUTOMATIC) Error
 )
 {
-  VAR(StatusType, AUTOMATIC)                    ev;
-  CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA) p_cdb = osEE_get_curr_core();
-  CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb = p_cdb->p_ccb;
-  CONST(OsEE_reg, AUTOMATIC)  flags = osEE_begin_primitive();
-  CONST(OsEE_kernel_status, AUTOMATIC) os_status = p_ccb->os_status;
-
-  if ((os_status == OSEE_KERNEL_STARTED) || (os_status == OSEE_KERNEL_STARTING))
-  {
-    p_ccb->os_status = OSEE_KERNEL_SHUTDOWN;
-    /* Used to propagate the error to the ShutdownHook */
-    p_ccb->last_error = Error;
-
-#if (defined(OSEE_SHUTDOWN_DO_NOT_RETURN_ON_MAIN))
-    osEE_hal_disableIRQ();
-    osEE_call_shutdown_hook(p_ccb, Error);
-    while (1) {
-      ; /* Endless Loop */
-    }
-#else
-    if (os_status == OSEE_KERNEL_STARTED) {
-      osEE_idle_task_terminate(p_cdb->p_idle_task);
-    }
-    ev = E_OK;
-#endif /* OSEE_SHUTDOWN_DO_NOT_RETURN_ON_MAIN */
-  } else {
-    ev = E_OS_STATE;
-  }
-
-  if (ev != E_OK) {
-    osEE_call_error_hook(p_ccb, ev);
-  }
-
-  osEE_end_primitive(flags);
-  return ev;
+  return osEE_ShutdownOS(Error);
 }
 
 FUNC(StatusType, OS_CODE)

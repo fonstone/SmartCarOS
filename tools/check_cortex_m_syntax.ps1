@@ -102,6 +102,17 @@ Run-Check $singleDir "pkg/arch/cortex-m/ISA/armv8-m" "OSEE_ARCH_CORTEX_M_ARMV8_M
     "pkg/arch/cortex-m/ISA/armv8-m/ee_cortex_m_mpu_internal.c"
 )
 
+# Start/shutdown kernel sources under both single-core and multicore configs.
+$kernelFiles = @(
+    "pkg/kernel/oo/ee_os_start_and_down_kernel.c",
+    "pkg/kernel/oo/ee_oo_api_osek.c",
+    "pkg/kernel/oo/ee_oo_multicore.c",
+    "pkg/kernel/oo/ee_oo_schedule_table.c",
+    "pkg/kernel/oo/ee_oo_protection.c"
+)
+Run-Check $singleDir "pkg/arch/cortex-m/soc/s32k1xx" "OS_EE_ARCH_CORTEX_M_S32K1XX" $kernelFiles
+Run-Check $multiDir "pkg/arch/cortex-m/soc/s32k3xx" "OS_EE_ARCH_CORTEX_M_S32K3XX" $kernelFiles
+
 Write-Host ""
 Write-Host ("Cortex-M syntax: checked {0} file(s), {1} failure(s)" -f $checked, $failed)
 if ($failed -ne 0) { exit 1 }

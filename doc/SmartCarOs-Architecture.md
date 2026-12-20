@@ -106,6 +106,13 @@ NvM_WriteBlock → 标准/立即 job 队列
 
 - `pkg/kernel/oo`：任务状态机（SUSPENDED/READY/READY_STACKED/WAITING/RUNNING/CHAINED）、
   优先级就绪队列、Resource(IPCP)/Event/Counter/Alarm、动态 API、信号量。
+- `pkg/kernel/oo/ee_os_start_and_down_kernel.*`：OS 五态状态机
+  （UNINITIALIZED/INITIALIZED/STARTING/STARTED/SHUTDOWN）、KDB/CCB/TCB/SN/Idle
+  初始化、多核双位图三启动屏障与关机屏障、应用模式 DONOTCARE/默认/冲突解析、
+  StartupHook/ShutdownHook、分级关机清理（计数器/Alarm/Schedule Table/任务/资源/自旋锁/
+  OS-Application）、ControlIdle 与 Idle 低功耗循环；`StartOS`/`ShutdownOS` 保持原签名。
+- `pkg/kernel/oo/ee_oo_multicore.c`：多核核状态/`StartCore`/`StartNonAutosarCore`/
+  `ShutdownAllCores`，关机信号通过 HAL 弱钩子广播并汇入 `ShutdownOS`。
 - `pkg/kernel/oo/ee_oo_spinlock.*`：多核自旋锁（BMC CAS + 任务锁栈 + LIFO 校验），
   以 `OSEE_HAS_SPINLOCKS` 门控。
 - `pkg/kernel/oo/ee_oo_schedule_table.*`：调度表状态机（到期点推进、Next/Sync/Async、

@@ -81,8 +81,20 @@ LOCAL_INLINE FUNC(OsEE_reg, OS_CODE) osEE_begin_primitive(void)
 
 ### A.1.4 可选对象实现位置
 
-- 中断、资源、事件、Counter、Alarm、StartOS/ShutdownOS 的既有实现保留在
+- 中断、资源、事件、Counter、Alarm 的既有实现保留在
   `ee_oo_api_osek.c`、`ee_oo_counter.c`、`ee_oo_alarm.c`；
+- 启动/关机：`ee_os_start_and_down_kernel.*`（`ee_oo_api_osek.c` 的
+  `StartOS`/`ShutdownOS`/`GetActiveApplicationMode` 转发到内核层）：
+  - KDB 扩展 `osState/ar_core_mask/ar_shutdown_mask/ar_num_core_started/activeAppMode/
+    start_barrier_1..3/shutdown_barrier/initError`；CCB 扩展 `coreState/idle_halt_enable`；
+  - `OsEE_barrier_t` 双位图屏障（`enter_mask/exit_mask/wait_mask/p_synch_cb`），
+    `osEE_sync_cores` 支持回调与跨轮复用；
+  - `osEE_kernel_data_init`、`osEE_ccb_data_init`、`osEE_kcb_data_init`、
+    `osEE_idle_task_init` 完成数据初始化；`osEE_StartOS_checks`、
+    `osEE_StartOS_get_real_mode`、`osEE_autostart_all`、`osEE_shutdown_os_extra`
+    覆盖启停全部阶段；`ControlIdle` 与 `osEE_idle_task_func` 管理 Idle 低功耗与抢占点；
+  - 关机按计数器→Alarm/Schedule Table→任务→Resource/Spinlock→OS-Application→
+    ShutdownHook→多核屏障→CPU 停机顺序执行；`ShutdownAllCores` 广播跨核关机信号。
 - Spinlock：`ee_oo_spinlock.*`（BMC CAS + 每任务锁栈 + LIFO 校验）；
 - Schedule Table：`ee_oo_schedule_table.*`（`OSEE_HAS_SCHEDULE_TABLES`）；
 - 多核启动/关机与 RPC：`ee_oo_multicore.*`、`ee_oo_rpc.*`；
@@ -211,8 +223,15 @@ Cortex-R 移植的 HAL/上下文/定时器/多核清单见 `doc/porting-cortex-r
 
 ## A.4 验证
 
-- `tools/check_syntax.ps1`：LIB/BSW/drivers 全量语法检查；
+- `tools/check_syntax.ps1`：LIB/BSW/drivers 全量语法检查 + 14 个 OS 启动/关机内核
+  源文件在 `tests/host/os_arch` 主机配置下语法检查（83 + 14 文件，0 失败）；
 - OS 扩展文件在 `build/tmpinc/ee_oscfg.h`（单核）与
   `build/tmpinc_mc/ee_oscfg.h`（多核含全局调度）配置桩下用
   `gcc -std=c99 -Wall -Wextra -DOS_EE_BUILD -fsyntax-only` 验证，
-  `kernel/std` 与新增 `ee_os_*` 对象层均 0 失败。
+  `kernel/std` 与新增 `ee_os_*` 对象层均 0 失败；
+- `tools/check_cortex_m_syntax.ps1`：核心+ISA+5 SoC 与启动/关机内核源文件在
+  单核/多核 Cortex-M 配置下共 108 文件，0 失败；
+- 主机测试 `tests/host/test_os_startup.c`：I1–I4 共 8 项用例（状态机/数据初始化、
+  StartOS 屏障/自动启动/钩子/检查失败/CPU 启动失败、Shutdown 清理/非法状态、
+  ControlIdle/Idle 循环、应用模式解析）在 WSL gcc 与 ASan/UBSan 下通过；
+  另在多核测试配置下验证三屏障/模式冲突/关机屏障与 ShutdownAllCores 跨核信号。

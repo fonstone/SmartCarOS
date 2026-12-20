@@ -84,6 +84,9 @@ typedef enum OsEE_ProtectionReturnType_tag {
 /** @brief 初始化应用状态表。 */
 void osEE_protection_init(void);
 
+/** @brief 关机时终止全部 OS-Application 并调用其关机钩子。 */
+void osEE_app_shutdown_all(StatusType error);
+
 /** @brief 保护错误统一入口。 */
 StatusType osEE_ar_call_protection_error(StatusType error);
 

@@ -18,7 +18,10 @@
 #endif
 
 /** @brief AUTOSAR 标准返回类型。 */
+#ifndef OSEE_STD_RETURN_TYPE_DEFINED
+#define OSEE_STD_RETURN_TYPE_DEFINED
 typedef uint8 Std_ReturnType;
+#endif
 
 #ifndef E_OK
 #define E_OK        ((Std_ReturnType)0U)

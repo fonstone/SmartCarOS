@@ -24,7 +24,11 @@ $apiDirs = Get-ChildItem -Path "BSW" -Recurse -Directory -Filter "api" |
     ForEach-Object { $_.FullName }
 
 $include = @("-I", "LIB/libc", "-I", "LIB/bmc", "-I", "LIB/MemMap",
-             "-I", "BSW/Common/api")
+             "-I", "BSW/Common/api",
+             "-I", "tests/host/os_arch", "-I", "tests/host",
+             "-I", "pkg/kernel/oo", "-I", "pkg/std/kernel",
+             "-I", "pkg/common/cfg", "-I", "pkg/common/compilers",
+             "-I", "pkg/common/utils")
 foreach ($dir in $apiDirs) {
     $include += "-I"
     $include += $dir
@@ -35,6 +39,25 @@ $sources += Get-ChildItem "LIB/libc" -Filter "*.c" | ForEach-Object { $_.FullNam
 $sources += Get-ChildItem "LIB/bmc" -Filter "*.c" | ForEach-Object { $_.FullName }
 $sources += Get-ChildItem "BSW" -Recurse -Filter "*.c" | ForEach-Object { $_.FullName }
 $sources += Get-ChildItem "tests/host" -Filter "test_*.c" | ForEach-Object { $_.FullName }
+$osSources = @(
+    "pkg/kernel/oo/ee_os_start_and_down_kernel.c",
+    "pkg/kernel/oo/ee_oo_api_osek.c",
+    "pkg/kernel/oo/ee_oo_scheduler.c",
+    "pkg/kernel/oo/ee_oo_sched_partitioned.c",
+    "pkg/kernel/oo/ee_oo_counter.c",
+    "pkg/kernel/oo/ee_oo_alarm.c",
+    "pkg/kernel/oo/ee_oo_schedule_table.c",
+    "pkg/kernel/oo/ee_oo_protection.c",
+    "pkg/kernel/oo/ee_oo_spinlock.c",
+    "pkg/kernel/oo/ee_oo_ioc.c",
+    "pkg/kernel/oo/ee_oo_sched_entry_points.c",
+    "pkg/std/kernel/ee_std_change_context.c",
+    "pkg/std/kernel/ee_std_activation_cb.c",
+    "pkg/std/kernel/ee_std_stack_monitoring.c"
+)
+foreach ($f in $osSources) {
+    $sources += (Resolve-Path $f).Path
+}
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $target = Join-Path $OutDir "smartcaros_tests.exe"

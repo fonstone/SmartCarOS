@@ -49,30 +49,22 @@ void osEE_cortex_m_clear_bss_and_load_data(void)
     osEE_clear_bss_and_load_data();
 }
 
-void osEE_kernel_data_init(void)
+FUNC(void, OS_CODE) osEE_hal_nop(void)
 {
-    CCB.p_cdb = (struct OsEE_CDB_tag *)&CDB;
-    CCB.p_curr_app = NULL;
-    CCB.p_next = NULL;
-    CCB.p_lock = 0U;
-#if (!defined(OSEE_SCHEDULER_GLOBAL)) && (!defined(OSEE_RQ_MULTIQUEUE))
-    CCB.rq = NULL;
-#endif
+    __asm__ volatile ("nop");
+}
 
-#if (defined(OSEE_API_DYNAMIC))
-    osEE_os_init();
-#endif
+FUNC(void, OS_CODE) osEE_hal_sleep(void)
+{
+    __asm__ volatile ("wfi");
+}
 
-#if (!defined(OSEE_SCHEDULER_GLOBAL))
-    if ((CCB.p_free_sn == NULL) && (KDB.p_sn_array != NULL)) {
-        MemSize i;
-        for (i = 1U; i < KDB.sn_array_size; ++i) {
-            (*KDB.p_sn_array)[i - 1U].p_next = &(*KDB.p_sn_array)[i];
-        }
-        (*KDB.p_sn_array)[KDB.sn_array_size - 1U].p_next = NULL;
-        CCB.p_free_sn = &(*KDB.p_sn_array)[0U];
+FUNC(void, OS_CODE) osEE_cpu_shutdown(void)
+{
+    osEE_hal_disableIRQ();
+    for (;;) {
+        __asm__ volatile ("wfi");
     }
-#endif
 }
 
 OSEE_CORTEX_M_CSTART_WEAK void osEE_cortex_m_soc_init(void)

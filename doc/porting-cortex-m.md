@@ -104,12 +104,15 @@ callee-saved 寄存器与 xPSR/SP/CONTROL。汇编提供 `osEE_hal_save_vcontext
    `osEE_protection_init` / `osEE_cortex_m_mpu_init` → `osEE_cortex_m_soc_init` →
    `osEE_cortex_m_int_init`；
 3. `osEE_cpu_startos`：`osEE_std_cpu_startos` → 中断配置 → 系统定时器启动；
-4. `StartOS` → 首个就绪任务 → `osEE_scheduler_task_preemption_point` →
-   上下文切换进入任务。
+4. `StartOS`：五态校验 → 多核三屏障 → 主核 `StartupHook`/自动启动（Alarm/ST/Task）
+   与从核模式校验 → IOC 初始化 → Idle 启动；`ShutdownOS` 按计数器/Alarm/ST/任务/
+   资源/自旋锁/应用清理 → `ShutdownHook` → 关机屏障 → `osEE_cpu_shutdown` 停机。
+   Cortex-M 在 `ee_cortex_m_cstart.c` 提供强符号 `osEE_hal_nop`（NOP）、
+   `osEE_hal_sleep`（WFI）与 `osEE_cpu_shutdown`（关中断后 WFI 循环）。
 
 ## 8. 验证
 
 执行 `powershell -ExecutionPolicy Bypass -File tools/check_cortex_m_syntax.ps1`，
 在主机 gcc 下对核心 C、ISA 与 5 个 SoC C 文件执行
 `gcc -std=c99 -Wall -Wextra -Wno-unused-parameter -DOS_EE_BUILD -fsyntax-only`，
-共 98 个文件，0 失败。
+共 108 个文件，0 失败。

@@ -285,23 +285,5 @@ FUNC(void, OS_CODE)
   void
 )
 {
-  CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA)
-    p_cdb = osEE_get_curr_core();
-#if (defined(OSEE_HAS_AUTOSTART_TASK))
-  /* Schedule Here: Autostart TASKs */
-  CONST(OsEE_reg, AUTOMATIC) flags = osEE_begin_primitive();
-  (void)osEE_scheduler_task_preemption_point(osEE_get_kernel(), p_cdb);
-  osEE_end_primitive(flags);
-#endif /* OSEE_HAS_AUTOSTART_TASK */
-  while (p_cdb->p_ccb->os_status == OSEE_KERNEL_STARTED) {
-#if (defined(OSEE_HAS_IDLEHOOK)) || (defined(OSEE_API_DYNAMIC))
-    CONST(TaskFunc, AUTOMATIC) p_idle_hook = p_cdb->p_idle_hook;
-    if (p_idle_hook != NULL) {
-      p_idle_hook();
-    }
-#else
-    ; /* Empty Endless Loop */
-#endif /* OSEE_HAS_IDLEHOOK || OSEE_API_DYNAMIC */
-  }
-  osEE_idle_task_terminate(p_cdb->p_idle_task);
+  osEE_idle_task_func();
 }
