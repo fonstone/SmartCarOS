@@ -20,16 +20,36 @@
 extern "C" {
 #endif
 
-/** @brief 每块数据长度（字节，含 NvM CRC 映像空间）。 */
-#define EA_CFG_BLOCK_DATA_LENGTH    16U
+/** @brief 每块数据长度（字节，含 NvM CRC 映像空间，可配置）。 */
+#define EA_CFG_BLOCK_DATA_LENGTH    ((uint16)BSW_CFG_EA_BLOCK_DATA_LENGTH)
 /** @brief 每块实例数量。 */
-#define EA_INSTANCE_COUNT           2U
+#define EA_INSTANCE_COUNT           ((uint8)BSW_CFG_EA_INSTANCE_COUNT)
 /** @brief 区域头长度（字节）。 */
 #define EA_AREA_HEADER_SIZE         16U
 /** @brief 实例头长度（字节）。 */
 #define EA_SLOT_HEADER_SIZE         8U
 /** @brief 实例槽长度（字节）。 */
 #define EA_SLOT_SIZE                (EA_SLOT_HEADER_SIZE + EA_CFG_BLOCK_DATA_LENGTH)
+
+/** @brief Ea 健康与轮转统计。 */
+typedef struct Ea_StatisticsType_tag {
+    uint32 ReadCount;
+    uint32 WriteCount;
+    uint32 EraseCount;
+    uint32 VerifyFailures;
+    uint32 CrcErrors;
+    uint32 InvalidSlots;
+    uint32 InstanceSwitches;
+    uint32 AreaFormats;
+} Ea_StatisticsType;
+
+/** @brief Ea 容量与几何信息。 */
+typedef struct Ea_CapacityType_tag {
+    uint16 MaxBlocks;
+    uint16 BlockDataLength;
+    uint8  InstanceCount;
+    uint32 TotalSize;
+} Ea_CapacityType;
 
 /**
  * @brief  初始化 Ea：校验/建立 EEPROM 区域头与作业状态。
@@ -73,6 +93,15 @@ uint8 Ea_GetStatus(void);
  * @return MEMIF_JOB_*。
  */
 uint8 Ea_GetJobResult(void);
+
+/**
+ * @brief  读取 Ea 健康与轮转统计。
+ */
+Std_ReturnType Ea_GetStatistics(Ea_StatisticsType *stats);
+/** @brief 清零 Ea 统计。 */
+void Ea_ResetStatistics(void);
+/** @brief 读取 Ea 容量与几何配置。 */
+Std_ReturnType Ea_GetCapacity(Ea_CapacityType *capacity);
 
 /**
  * @brief  Ea 主函数，推进当前作业。

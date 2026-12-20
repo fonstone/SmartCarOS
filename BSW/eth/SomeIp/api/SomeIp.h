@@ -54,6 +54,12 @@ typedef uint8 SomeIp_MessageTypeType;
 #define SOMEIP_MSG_NOTIFICATION         ((SomeIp_MessageTypeType)0x02U)
 #define SOMEIP_MSG_RESPONSE             ((SomeIp_MessageTypeType)0x80U)
 #define SOMEIP_MSG_ERROR                ((SomeIp_MessageTypeType)0x81U)
+/** @brief SOME/IP-TP 标志位（message type bit5）。 */
+#define SOMEIP_MSG_TP_FLAG              ((uint8)0x20U)
+#define SOMEIP_TP_HEADER_LENGTH         ((uint16)4U)
+#define SOMEIP_TP_MAX_MESSAGE           ((uint16)512U)
+#define SOMEIP_TP_MAX_SEGMENT           ((uint16)64U)
+#define SOMEIP_TP_SLOTS                 ((uint8)2U)
 
 /** @brief 返回码。 */
 typedef uint8 SomeIp_ReturnCodeType;
@@ -120,6 +126,11 @@ typedef struct SomeIp_StatisticsType_tag {
     uint32 ErrorResponses;
     uint32 Dropped;
     uint32 PendingTimeouts;
+    uint32 TpSegmentsSent;
+    uint32 TpSegmentsReceived;
+    uint32 TpReassemblies;
+    uint32 TpTimeouts;
+    uint32 TpDrops;
 } SomeIp_StatisticsType;
 
 /** @brief 方法服务端处理回调。 */
@@ -167,6 +178,13 @@ Std_ReturnType SomeIp_SendResponse(uint16 serviceId, uint16 methodId,
 Std_ReturnType SomeIp_SendNotification(uint16 serviceId, uint16 eventId,
                                        const uint8 *pPayload,
                                        uint16 payloadLen);
+/**
+ * @brief  发送 SOME/IP-TP 分段报文（大载荷自动按 16 字节对齐偏移分片）。
+ */
+Std_ReturnType SomeIp_SendTpMessage(uint16 serviceId, uint16 methodId,
+                                    SomeIp_MessageTypeType messageType,
+                                    const uint8 *pPayload, uint16 payloadLen,
+                                    uint16 clientId, uint16 sessionId);
 
 /** @brief 接收来自 SoAd 的 SOME/IP 或 SOME/IP-SD 报文。 */
 Std_ReturnType SomeIp_RxIndication(PduIdType RxPduId,

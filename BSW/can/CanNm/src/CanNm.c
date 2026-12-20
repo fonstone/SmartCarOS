@@ -41,7 +41,15 @@ typedef struct CanNm_ChannelType_tag {
 #define LIB_START_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
+typedef struct CanNm_ChannelMapType_tag {
+    uint8     comChannel;
+    PduIdType pduRId;
+    PduIdType canIfId;
+    boolean   valid;
+} CanNm_ChannelMapType;
+
 static CanNm_ChannelType CanNm_Channels[CANNM_NUM_CHANNELS];
+static CanNm_ChannelMapType CanNm_ChannelMap[CANNM_NUM_CHANNELS];
 static CanNm_StatisticsType CanNm_Statistics;
 static boolean CanNm_ComActive[CANNM_NUM_CHANNELS];
 static boolean CanNm_Initialized;
@@ -84,24 +92,27 @@ static uint32 CanNm_MsToCycles(uint32 ms)
 
 static void CanNm_ComNetworkMode(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_NetworkMode(channel);
+    if ((CanNm_ChannelMap[channel].valid != FALSE) &&
+        (CanNm_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_NetworkMode(CanNm_ChannelMap[channel].comChannel);
         CanNm_ComActive[channel] = TRUE;
     }
 }
 
 static void CanNm_ComPrepareBusSleep(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_PrepareBusSleepMode(channel);
+    if ((CanNm_ChannelMap[channel].valid != FALSE) &&
+        (CanNm_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_PrepareBusSleepMode(CanNm_ChannelMap[channel].comChannel);
         CanNm_ComActive[channel] = TRUE;
     }
 }
 
 static void CanNm_ComBusSleep(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_BusSleepMode(channel);
+    if ((CanNm_ChannelMap[channel].valid != FALSE) &&
+        (CanNm_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_BusSleepMode(CanNm_ChannelMap[channel].comChannel);
         CanNm_ComActive[channel] = FALSE;
     }
 }
@@ -151,26 +162,31 @@ static void CanNm_SendPdu(uint8 channel)
     Std_ReturnType ret = E_NOT_OK;
 
     CanNm_BuildPdu(channel);
-    if ((channel < 2U) && (PduR_IsInitialized() == TRUE)) {
+    if (CanNm_ChannelMap[channel].valid == FALSE) {
+        nm->wakeUpBit = FALSE;
+        return;
+    }
+    if ((CanNm_ChannelMap[channel].pduRId != (PduIdType)0xFFFFU) &&
+        (PduR_IsInitialized() == TRUE)) {
         PduInfoType info;
 
         info.SduDataPtr = nm->pdu;
         info.SduMetaDataPtr = NULL_PTR;
         info.SduLength = CANNM_PDU_LENGTH;
-        ret = PduR_Transmit((PduIdType)(18U + channel), &info);
+        ret = PduR_Transmit(CanNm_ChannelMap[channel].pduRId, &info);
     }
-    if (ret != E_OK) {
-        if (CanIf_IsInitialized() == TRUE) {
-            PduInfoType info;
+    if ((ret != E_OK) &&
+        (CanNm_ChannelMap[channel].canIfId != (PduIdType)0xFFFFU) &&
+        (CanIf_IsInitialized() == TRUE)) {
+        PduInfoType info;
 
-            info.SduDataPtr = nm->pdu;
-            info.SduMetaDataPtr = NULL_PTR;
-            info.SduLength = CANNM_PDU_LENGTH;
-            ret = CanIf_Transmit((PduIdType)(2U + channel), &info);
-        }
-        if (ret != E_OK) {
-            ret = CanNm_Hal_Transmit(channel, nm->pdu, CANNM_PDU_LENGTH);
-        }
+        info.SduDataPtr = nm->pdu;
+        info.SduMetaDataPtr = NULL_PTR;
+        info.SduLength = CANNM_PDU_LENGTH;
+        ret = CanIf_Transmit(CanNm_ChannelMap[channel].canIfId, &info);
+    }
+    if ((ret != E_OK) && (CanNm_ChannelMap[channel].valid != FALSE)) {
+        ret = CanNm_Hal_Transmit(channel, nm->pdu, CANNM_PDU_LENGTH);
     }
     if (ret == E_OK) {
         ++CanNm_Statistics.TxFrames;
@@ -273,12 +289,19 @@ void CanNm_Init(void)
             CanNm_Channels[ch].nodes[i].nodeId = 0U;
         }
         CanNm_BuildPdu(ch);
+        CanNm_ChannelMap[ch].comChannel = ch;
+        CanNm_ChannelMap[ch].pduRId = (ch < 2U)
+            ? (PduIdType)(18U + ch) : (PduIdType)0xFFFFU;
+        CanNm_ChannelMap[ch].canIfId = (ch < 2U)
+            ? (PduIdType)(2U + ch) : (PduIdType)0xFFFFU;
+        CanNm_ChannelMap[ch].valid = (ch < 2U) ? TRUE : FALSE;
     }
     CanNm_Statistics.TxFrames = 0UL;
     CanNm_Statistics.RxFrames = 0UL;
     CanNm_Statistics.Wakeups = 0UL;
     CanNm_Statistics.Sleeps = 0UL;
     CanNm_Statistics.MessageTimeouts = 0UL;
+    CanNm_Statistics.TxConfirmations = 0UL;
     CanNm_Initialized = TRUE;
 }
 
@@ -569,6 +592,47 @@ void CanNm_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
 void CanNm_TxConfirmation(PduIdType TxPduId)
 {
     (void)TxPduId;
+    if (CanNm_Initialized != FALSE) {
+        ++CanNm_Statistics.TxConfirmations;
+    }
+}
+
+Std_ReturnType CanNm_SetChannelMapping(uint8 channel, uint8 comChannel,
+                                       PduIdType pduRId, PduIdType canIfId)
+{
+    if ((CanNm_Initialized == FALSE) ||
+        (channel >= CANNM_NUM_CHANNELS) || (comChannel >= 2U) ||
+        (pduRId == (PduIdType)0xFFFFU) || (canIfId == (PduIdType)0xFFFFU)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_SET_MODE,
+                       (channel >= CANNM_NUM_CHANNELS) ? BSW_E_PARAM_ID
+                                                       : BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    CanNm_ChannelMap[channel].comChannel = comChannel;
+    CanNm_ChannelMap[channel].pduRId = pduRId;
+    CanNm_ChannelMap[channel].canIfId = canIfId;
+    CanNm_ChannelMap[channel].valid = TRUE;
+    return E_OK;
+}
+
+Std_ReturnType CanNm_GetChannelMapping(uint8 channel, uint8 *comChannel,
+                                       PduIdType *pduRId, PduIdType *canIfId,
+                                       boolean *valid)
+{
+    if ((channel >= CANNM_NUM_CHANNELS) ||
+        (CanNm_Initialized == FALSE) || (comChannel == NULL_PTR) ||
+        (pduRId == NULL_PTR) || (canIfId == NULL_PTR) ||
+        (valid == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_CANNM, BSW_API_GET_MODE,
+                       (CanNm_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                    : BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *comChannel = CanNm_ChannelMap[channel].comChannel;
+    *pduRId = CanNm_ChannelMap[channel].pduRId;
+    *canIfId = CanNm_ChannelMap[channel].canIfId;
+    *valid = CanNm_ChannelMap[channel].valid;
+    return E_OK;
 }
 
 uint32 CanNm_GetPncVector(uint8 channel)

@@ -83,22 +83,22 @@ static const SoAd_SocketConfigType SoAd_SocketConfig[SOAD_NUM_SOCKETS] = {
 };
 
 static const SoAd_RouteConfigType SoAd_RouteConfig[SOAD_NUM_PDU] = {
-    { 0U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 1U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 2U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 3U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 4U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 5U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 6U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 7U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 8U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 9U,  0U, 0U, FALSE, { 0UL, 0U } },
-    { 10U, 0U, 0U, FALSE, { 0UL, 0U } },
-    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U } },
-    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U } },
-    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U } },
-    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U } },
-    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U } }
+    { 0U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 1U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 2U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 3U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 4U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 5U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 6U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 7U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 8U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 9U,  0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { 10U, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } },
+    { SOAD_INVALID_SOCK_IDX, 0U, 0U, FALSE, { 0UL, 0U, { 0U } } }
 };
 
 #define LIB_STOP_SEC_CONST

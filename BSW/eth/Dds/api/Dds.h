@@ -52,7 +52,26 @@ typedef struct Dds_StatisticsType_tag {
     uint32 DroppedSamples;
     uint32 DeadlineMissed;
     uint32 RtpsFrames;
+    uint32 RtpsRxFrames;
+    uint32 DiscoveryAnnouncements;
+    uint32 RemoteParticipants;
+    uint32 MatchedWriters;
+    uint32 MatchedReaders;
+    uint32 HeartbeatsSent;
+    uint32 HeartbeatsReceived;
+    uint32 AckNacksSent;
+    uint32 AckNacksReceived;
+    uint32 Retransmissions;
 } Dds_StatisticsType;
+
+/** @brief 远端 RTPS 参与者信息。 */
+typedef struct Dds_RtpsParticipantType_tag {
+    uint8  GuidPrefix[12];
+    uint32 IpAddr;
+    uint16 Port;
+    uint32 AgeCycles;
+    boolean Valid;
+} Dds_RtpsParticipantType;
 
 /** @brief 订阅回调原型。 */
 typedef void (*Dds_CallbackType)(const uint8 *data, uint16 len);
@@ -99,6 +118,30 @@ Std_ReturnType Dds_SerializeRtpsData(uint8 *buffer, uint16 capacity,
                                      uint16 *written, uint8 readerId,
                                      uint8 writerId, uint32 sequence,
                                      const uint8 *data, uint16 len);
+
+/** @brief 配置本地 RTPS 参与者（GUID 前缀、监听地址与端口），并启动发现。 */
+Std_ReturnType Dds_RtpsSetLocalParticipant(const uint8 *GuidPrefix,
+                                           uint32 IpAddr, uint16 Port);
+/** @brief 发送 SPDP 参与者公告。 */
+Std_ReturnType Dds_RtpsAnnounce(void);
+/** @brief 发送 SEDP 端点公告（IsWriter=TRUE 公告本地 Writer）。 */
+Std_ReturnType Dds_RtpsAnnounceEndpoint(boolean IsWriter, uint16 TopicId,
+                                        uint8 EntityId);
+/** @brief 发送 HEARTBEAT 子报文。 */
+Std_ReturnType Dds_RtpsSendHeartbeat(uint8 WriterId, uint32 FirstSN,
+                                     uint32 LastSN);
+/** @brief 发送 ACKNACK 子报文。 */
+Std_ReturnType Dds_RtpsSendAckNack(uint8 ReaderId, uint8 WriterId,
+                                   uint32 BaseSN, uint32 Bitmap);
+/** @brief RTPS 报文接收入口（SPDP/SEDP/DATA/HEARTBEAT/ACKNACK）。 */
+Std_ReturnType Dds_RtpsRxIndication(const uint8 *Frame, uint16 Len,
+                                    uint32 RemoteAddr, uint16 RemotePort);
+/** @brief 读取最近一次发送的 RTPS 帧（用于追踪/测试）。 */
+Std_ReturnType Dds_GetLastRtpsFrame(uint8 *Buffer, uint16 Capacity,
+                                    uint16 *Length);
+/** @brief 读取远端参与者表。 */
+Std_ReturnType Dds_GetRemoteParticipant(uint8 Index,
+                                        Dds_RtpsParticipantType *Participant);
 /** @brief 读取统计。 */
 Std_ReturnType Dds_GetStatistics(Dds_StatisticsType *stats);
 

@@ -30,6 +30,19 @@ extern "C" {
 #define J1939DCM_PGN_DM3_SPEC           ((uint32)0x00FE02UL)
 #define J1939DCM_PGN_REQUEST            ((uint32)0x00EA00UL)
 
+/** @brief DM11 清除策略。 */
+#define J1939DCM_DM11_CLEAR_ALL             ((uint8)0U)
+#define J1939DCM_DM11_CLEAR_PREVIOUSLY_ACTIVE ((uint8)1U)
+#define J1939DCM_DM11_CLEAR_ACTIVE          ((uint8)2U)
+
+/** @brief 完整设备标识配置（DM12 多帧使用）。 */
+typedef struct J1939Dcm_DeviceIdType_tag {
+    uint8 Vin[17];
+    uint8 SwVersion[4];
+    uint8 HwVersion[4];
+    uint8 EcuId[4];
+} J1939Dcm_DeviceIdType;
+
 /** @brief 统计。 */
 typedef struct J1939Dcm_StatisticsType_tag {
     uint32 TxFrames;
@@ -74,6 +87,16 @@ Std_ReturnType J1939Dcm_RxIndication(PduIdType RxPduId,
 Std_ReturnType J1939Dcm_Transmit(PduIdType TxPduId,
                                  const PduInfoType *PduInfoPtr);
 
+/** @brief 发送确认回调（TX 路由确认到达时按源分发）。 */
+void J1939Dcm_TxConfirmation(PduIdType TxPduId, Std_ReturnType Result);
+/** @brief 设置 DM11 清除策略（默认清除全部 DTC）。 */
+Std_ReturnType J1939Dcm_SetDm11ClearMode(uint8 Mode);
+/** @brief 读取 DM11 清除策略。 */
+Std_ReturnType J1939Dcm_GetDm11ClearMode(uint8 *Mode);
+/** @brief 开启/关闭 DM12 完整设备标识多帧（默认关闭，保持 8 字节单帧兼容）。 */
+Std_ReturnType J1939Dcm_SetDm12MultiFrame(boolean Enable);
+/** @brief 配置 DM12 完整设备标识字段。 */
+Std_ReturnType J1939Dcm_SetDeviceId(const J1939Dcm_DeviceIdType *DeviceId);
 /** @brief 设置 DM1 广播周期（ms）。 */
 Std_ReturnType J1939Dcm_SetBroadcastPeriod(uint32 periodMs);
 /** @brief 读取 DM1 广播周期（ms）。 */

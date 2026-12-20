@@ -22,8 +22,8 @@ extern "C" {
 #define SOAD_NUM_PDU                ((PduIdType)16U)
 /** @brief 本层套接字配置数量。 */
 #define SOAD_NUM_SOCKETS            ((uint16)12U)
-/** @brief 单个 PDU 最大长度。 */
-#define SOAD_MAX_PAYLOAD            ((uint16)256U)
+/** @brief 单个 PDU 最大长度（支持 DoIP 长报文）。 */
+#define SOAD_MAX_PAYLOAD            ((uint16)1200U)
 /** @brief TX 头最大长度。 */
 #define SOAD_MAX_HEADER             ((uint16)32U)
 /** @brief 主函数每周期为每个套接字最多取出的报文数。 */

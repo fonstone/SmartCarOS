@@ -69,7 +69,7 @@
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| PduR | `BSW/com/PduR` | 已实现（一源多目标、网关、上下行路由、TP 池、统计） |
+| PduR | `BSW/com/PduR` | 已实现（一源多目标、网关、上下行路由、TP 池、按源所有者 TX 确认、统计） |
 | Com | `BSW/com/Com` | 已实现（大/小端位打包、更新位、组控制、元数据、Rx 回调） |
 | ComM | `BSW/com/ComM` | 已实现（多请求方仲裁、PNC 通道映射、PNC/NM 联动） |
 | IpduM | `BSW/com/IpduM` | 已实现（容器 + 子 PDU 复用/拆包） |
@@ -79,17 +79,17 @@
 | CanSM | `BSW/can/CanSM` | 已实现 |
 | CanTp | `BSW/can/CanTp` | 已实现（SF/FF/CF/FC、BS/STmin、SN 与超时校验） |
 | CanTrcv | `BSW/can/CanTrcv` | 已实现 |
-| CanNm | `BSW/can/CanNm` | 已实现 |
+| CanNm | `BSW/can/CanNm` | 已实现（通道映射/ComM-PDU 绑定、周期换算、Tx 确认统计、PN） |
 | CanTSyn | `BSW/can/CanTSyn` | 已实现 |
 | J1939Tp | `BSW/can/J1939Tp` | 已实现 |
 | HsTp | `BSW/can/HsTp` | 已实现 |
 | Lin / LinIf / LinSM / LinTp / LinTrcv / LinNm | `BSW/lin/*` | 已实现（LinIf 含调度表） |
-| Eth / EthIf / EthSM / EthTSyn / EthFw | `BSW/eth/*` | 已实现（EthIf VLAN/优先级队列、链路状态、gPTP 角色） |
-| TcpIp | `BSW/eth/TcpIp` | 已实现（ARP/IPv4/ICMP/UDP/TCP 静态协议栈 + 兼容回环） |
+| Eth / EthIf / EthSM / EthTSyn / EthFw | `BSW/eth/*` | 已实现（EthIf VLAN/优先级队列、链路状态、gPTP 角色、Pdelay/BMCA/漂移伺服） |
+| TcpIp | `BSW/eth/TcpIp` | 已实现（ARP/IPv4/IPv6/ICMP/ICMPv6/NDP/UDP/TCP、多连接 accept、兼容回环） |
 | SoAd | `BSW/eth/SoAd` | 已实现（PDU↔套接字映射、过滤、TCP 连接管理/自动重连） |
-| SomeIp / SomeIpNm | `BSW/eth/SomeIp`、`BSW/nm/SomeIpNm` | 已实现（RPC、事件、SD、序列化、服务级 NM） |
-| DoIP | `BSW/eth/DoIP` | 已实现（UDP 发现/公告、路由激活、诊断透传、状态/电源模式/活动检测、TLS 门控） |
-| Dds | `BSW/eth/Dds` | 已实现（主题/QoS/Writer/Reader 历史与 RTPS 序列化） |
+| SomeIp / SomeIpNm | `BSW/eth/SomeIp`、`BSW/nm/SomeIpNm` | 已实现（RPC、事件、SD、序列化、SOME/IP-TP 分片重组、服务级 NM） |
+| DoIP | `BSW/eth/DoIP` | 已实现（UDP 发现/公告、路由激活、诊断透传、状态/电源/活动检测、TCP 流重组、TLS 握手/加密/HMAC 记录层） |
+| Dds | `BSW/eth/Dds` | 已实现（主题/QoS/Writer/Reader、RTPS SPDP/SEDP/DATA/Heartbeat/AckNack、可靠重传、UDP 传输） |
 | LdCom | `BSW/eth/LdCom` | 已实现 |
 
 ## M. 网络管理
@@ -100,32 +100,32 @@
 | CanNm | `BSW/can/CanNm` | 已实现（8 字节标准 PDU、重复报文、节点 ReadySleep 快速休眠、PN） |
 | UdpNm | `BSW/nm/UdpNm` | 已实现（10 字节标准 PDU、PNC 过滤/超时、ComM PNC、SOME/IP-SD 联动） |
 | LinNm | `BSW/lin/LinNm` | 已实现（主/从角色、控制字节、被动唤醒与 ComM 通知） |
-| J1939Nm | `BSW/nm/J1939Nm` | 已实现（NAME 仲裁/地址声明、Cannot Claim 换址、命令休眠、节点监控） |
+| J1939Nm | `BSW/nm/J1939Nm` | 已实现（NAME 仲裁/地址声明、Cannot Claim 换址、命令休眠、节点监控、标准 29-bit/64-bit 线格式可选） |
 | J1939Rm | `BSW/nm/J1939Rm` | 已实现（优先级调度、带宽预算、取消、抢占统计） |
-| OsekNM | `BSW/nm/OsekNM` | 已实现（直接/环模式、令牌传递与丢失恢复、统计） |
+| OsekNM | `BSW/nm/OsekNM` | 已实现（直接/环模式、令牌传递与丢失恢复、通道映射、周期换算、统计） |
 | Pnc | `BSW/nm/Pnc` | 已实现（三态状态机、PN 向量计算/解析、跨通道网关映射） |
 
 ## N. 诊断栈
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| Dcm | `BSW/diag/Dcm` | 已实现（DSL/DSD/DSP、P2/P2*/S3、三级安全访问、0x19 冻结帧/扩展数据、DoIP 响应路由） |
-| Dem | `BSW/diag/Dem` | 已实现（双向去抖、老化/CycleEnd、冻结帧/扩展数据、NvM 恢复、FiM 联动） |
+| Dcm | `BSW/diag/Dcm` | 已实现（DSL/DSD/DSP、P2/P2*/S3、三级安全访问+失败延时/锁定、共享 VIN、TX 确认、DoIP 响应路由） |
+| Dem | `BSW/diag/Dem` | 已实现（双向去抖、老化/CycleEnd、冻结帧/扩展数据、代次校验 NvM 原子恢复、FiM 联动、DET 细分） |
 | FiM | `BSW/diag/FiM` | 已实现（Dem 事件联动、手动覆盖、抑制计数） |
-| Dlt | `BSW/diag/Dlt` | 已实现（级别过滤、文本/数值/二进制日志、环形缓冲、统计、Det 联动） |
-| J1939Dcm | `BSW/diag/J1939Dcm` | 已实现（DM1/DM2 多帧、DM3/DM11、DM12、请求 PGN 解包、周期广播） |
+| Dlt | `BSW/diag/Dlt` | 已实现（级别过滤、文本/数值/二进制日志、宽度/精度/长度格式化、标准 DLT 头、环形缓冲、统计、Det 联动） |
+| J1939Dcm | `BSW/diag/J1939Dcm` | 已实现（DM1/DM2 多帧、DM3/DM11 策略、DM12 单帧兼容与完整设备标识多帧、周期广播） |
 
 ## O. 存储栈
 
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
-| NvM | `BSW/nvm/NvM` | 已实现 |
-| MemIf | `BSW/nvm/MemIf` | 已实现 |
-| Fee | `BSW/nvm/Fee` | 已实现 |
-| Ea | `BSW/nvm/Ea` | 已实现 |
-| Vbl | `BSW/nvm/Vbl` | 已实现 |
-| Fls | `BSW/nvm/Fls` | 已实现 |
-| Eep | `BSW/nvm/Eep` | 已实现 |
+| NvM | `BSW/nvm/NvM` | 已实现（块描述符/队列/CRC/冗余、顺序块集提交、多块数据集/代次头、缓存读、运行统计与状态查询） |
+| MemIf | `BSW/nvm/MemIf` | 已实现（Fee/Ea 路由） |
+| Fee | `BSW/nvm/Fee` | 已实现（双 bank 磨损均衡/GC、健康与磨损统计、容量查询、可配置块长/bank） |
+| Ea | `BSW/nvm/Ea` | 已实现（实例轮转、CRC、健康/轮转统计、容量查询、可配置块长/实例数） |
+| Vbl | `BSW/nvm/Vbl` | 已实现（A/B 双区、CRC/签名校验、防回滚版本、断点续传位图、回退、弱 HAL） |
+| Fls | `BSW/nvm/Fls` | 已实现（双扇区模拟、HAL 钩子与介质信息/ECC 统计、访问统计） |
+| Eep | `BSW/nvm/Eep` | 已实现（EEPROM 模拟、HAL 钩子/介质信息/ECC 统计、访问统计） |
 
 ## P. 安全与加密栈
 

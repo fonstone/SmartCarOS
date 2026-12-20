@@ -25,6 +25,8 @@ static uint8 Eep_Status;
 static uint8 Eep_JobResult;
 /** @brief 首次初始化是否已完成上电态建模。 */
 static boolean Eep_PowerOnDone;
+/** @brief 驱动统计。 */
+static Eep_StatisticsType Eep_Statistics;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -83,6 +85,19 @@ EEP_WEAK Std_ReturnType Eep_Hal_Write(uint32 Address, const uint8 *Data,
     return E_OK;
 }
 
+EEP_WEAK Std_ReturnType Eep_Hal_GetInfo(Eep_HalInfoType *Info)
+{
+    if (Info == NULL_PTR) {
+        return E_NOT_OK;
+    }
+    Info->TotalSize = EEP_TOTAL_SIZE;
+    Info->EccSupported = 0U;
+    Info->WriteProtected = 0U;
+    Info->EccErrorCount = 0U;
+    Info->WriteCycleCount = 0UL;
+    return E_OK;
+}
+
 EEP_WEAK Std_ReturnType Eep_Hal_Erase(uint32 Address, uint32 Length)
 {
     if (!Eep_IsRangeValid(Address, Length)) {
@@ -97,6 +112,12 @@ void Eep_Init(void)
     if (Eep_PowerOnDone == FALSE) {
         /* 模拟器件上电后的擦除态。 */
         (void)memset(Eep_Memory, 0xFF, (size_t)EEP_TOTAL_SIZE);
+        Eep_Statistics.Reads = 0UL;
+        Eep_Statistics.Writes = 0UL;
+        Eep_Statistics.Erases = 0UL;
+        Eep_Statistics.FailedOps = 0UL;
+        Eep_Statistics.WriteProtectedRejects = 0UL;
+        Eep_Statistics.EccErrors = 0UL;
         Eep_PowerOnDone = TRUE;
     }
     Eep_Status = EEP_IDLE;
@@ -129,9 +150,11 @@ Std_ReturnType Eep_Read(uint32 Address, uint8 *Data, uint32 Length)
 
     Eep_JobResult = EEP_JOB_PENDING;
     if (Eep_Hal_Read(Address, Data, Length) != E_OK) {
+        ++Eep_Statistics.FailedOps;
         Eep_JobResult = EEP_JOB_FAILED;
         return E_NOT_OK;
     }
+    ++Eep_Statistics.Reads;
     Eep_JobResult = EEP_JOB_OK;
     return E_OK;
 }
@@ -156,9 +179,11 @@ Std_ReturnType Eep_Write(uint32 Address, const uint8 *Data, uint32 Length)
 
     Eep_JobResult = EEP_JOB_PENDING;
     if (Eep_Hal_Write(Address, Data, Length) != E_OK) {
+        ++Eep_Statistics.FailedOps;
         Eep_JobResult = EEP_JOB_FAILED;
         return E_NOT_OK;
     }
+    ++Eep_Statistics.Writes;
     Eep_JobResult = EEP_JOB_OK;
     return E_OK;
 }
@@ -179,11 +204,34 @@ Std_ReturnType Eep_Erase(uint32 Address, uint32 Length)
 
     Eep_JobResult = EEP_JOB_PENDING;
     if (Eep_Hal_Erase(Address, Length) != E_OK) {
+        ++Eep_Statistics.FailedOps;
         Eep_JobResult = EEP_JOB_FAILED;
         return E_NOT_OK;
     }
+    ++Eep_Statistics.Erases;
     Eep_JobResult = EEP_JOB_OK;
     return E_OK;
+}
+
+Std_ReturnType Eep_GetStatistics(Eep_StatisticsType *Stats)
+{
+    if (Stats == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_EEP, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *Stats = Eep_Statistics;
+    return E_OK;
+}
+
+void Eep_ResetStatistics(void)
+{
+    Eep_Statistics.Reads = 0UL;
+    Eep_Statistics.Writes = 0UL;
+    Eep_Statistics.Erases = 0UL;
+    Eep_Statistics.FailedOps = 0UL;
+    Eep_Statistics.WriteProtectedRejects = 0UL;
+    Eep_Statistics.EccErrors = 0UL;
 }
 
 uint8 Eep_GetStatus(void)

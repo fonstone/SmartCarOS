@@ -164,6 +164,31 @@ Std_ReturnType Dcm_GetSecurityLevel(uint8 *level);
 void Dcm_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
 /**
+ * @brief  设置安全访问失败锁定参数。
+ * @param  MaxAttempts 允许的连续错误密钥次数（1..10）。
+ * @param  DelayMs     超限后延时窗口（毫秒，期间返回 NRC 0x37）。
+ * @param  LockMs      延时结束后仍未解锁的锁定窗口（毫秒，期间返回 NRC 0x36）。
+ * @return E_OK 表示参数有效并已生效。
+ */
+Std_ReturnType Dcm_SetSecurityAttemptLimits(uint8 MaxAttempts, uint32 DelayMs,
+                                            uint32 LockMs);
+/**
+ * @brief  配置会话切换/S3 超时是否复位安全访问失败锁定状态。
+ */
+Std_ReturnType Dcm_SetSecurityResetOnSession(boolean Enable);
+/**
+ * @brief  查询指定安全等级的失败计数与剩余延时/锁定时间。
+ */
+Std_ReturnType Dcm_GetSecurityLockState(uint8 Level, uint8 *FailedAttempts,
+                                        uint32 *DelayRemainingMs,
+                                        uint32 *LockRemainingMs);
+
+/**
+ * @brief  查询最近一次响应是否仍在等待传输确认/P2 重试。
+ */
+boolean Dcm_IsTxPending(void);
+
+/**
  * @brief  HAL 复位钩子（目标板实现，主机为空实现）。
  */
 void Dcm_Hal_Reset(void);

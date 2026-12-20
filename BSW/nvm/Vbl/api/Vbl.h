@@ -25,16 +25,22 @@ extern "C" {
 #define VBL_APP_MAGIC           ((uint32)0x5AA5C33CU)
 /** @brief 页大小（字节）。 */
 #define VBL_PAGE_SIZE           ((uint32)256U)
-/** @brief 模拟 Flash 总容量（字节）。 */
-#define VBL_FLASH_SIZE          ((uint32)16384U)
+/** @brief 单个应用 bank 容量（字节）。 */
+#define VBL_BANK_SIZE           ((uint32)16384U)
+/** @brief bank 数量（A/B 双区）。 */
+#define VBL_BANK_COUNT          ((uint8)2U)
+/** @brief 模拟 Flash 总容量（字节，双 bank）。 */
+#define VBL_FLASH_SIZE          ((uint32)(VBL_BANK_SIZE * VBL_BANK_COUNT))
 /** @brief 应用区起始地址（也是头部魔数地址）。 */
 #define VBL_APP_AREA_START      ((uint32)0x00000000U)
 /** @brief 应用映像起始地址（头页之后）。 */
 #define VBL_IMAGE_START         ((uint32)256U)
-/** @brief 应用映像最大长度（字节）。 */
-#define VBL_IMAGE_CAPACITY      (VBL_FLASH_SIZE - VBL_IMAGE_START)
+/** @brief 单个应用映像最大长度（字节）。 */
+#define VBL_IMAGE_CAPACITY      (VBL_BANK_SIZE - VBL_IMAGE_START)
 /** @brief 应用头有效长度（字节，头页其余部分填充 0xFF）。 */
 #define VBL_HEADER_SIZE         ((uint32)32U)
+/** @brief 签名长度（字节）。 */
+#define VBL_SIGNATURE_SIZE      ((uint8)8U)
 /** @brief 应用头版本。 */
 #define VBL_HEADER_VERSION      ((uint8)1U)
 /** @brief 有效标志值。 */
@@ -61,12 +67,60 @@ boolean Vbl_CheckAppValid(void);
 Std_ReturnType Vbl_WriteAppValidFlag(boolean Valid);
 
 /**
- * @brief  启动一次 OTA 升级会话。
+ * @brief  启动一次 OTA 升级会话（版本号自动递增，无签名要求）。
  * @param  ImageLength 镜像长度，必须为页大小的整数倍。
  * @param  ImageCrc32  镜像期望 CRC32。
  * @return E_OK 表示会话已建立。
  */
 Std_ReturnType Vbl_StartUpdate(uint32 ImageLength, uint32 ImageCrc32);
+
+/**
+ * @brief  启动带版本与可选签名的 OTA 会话（写入非活动 bank）。
+ * @param  ImageLength  镜像长度，页对齐。
+ * @param  ImageCrc32   镜像期望 CRC32。
+ * @param  ImageVersion 版本计数器，必须大于当前已提交版本与最小允许版本。
+ * @param  Signature    期望的 8 字节签名；NULL 表示由调用方在无签名要求时省略。
+ */
+Std_ReturnType Vbl_StartUpdateEx(uint32 ImageLength, uint32 ImageCrc32,
+                                 uint32 ImageVersion,
+                                 const uint8 *Signature);
+
+/**
+ * @brief  断点续传：从非活动 bank 头页的挂起元数据与页位图恢复 OTA 会话。
+ * @return E_OK 表示存在可恢复会话。
+ */
+Std_ReturnType Vbl_ResumeUpdate(void);
+
+/**
+ * @brief  查询当前 OTA 会话进度。
+ */
+Std_ReturnType Vbl_GetUpdateProgress(uint32 *Written, uint32 *Total);
+
+/**
+ * @brief  设置/查询签名校验开关（默认由 BSW_CFG_VBL_SIGNATURE_REQUIRED 决定）。
+ */
+void Vbl_SetSignatureRequired(boolean Required);
+Std_ReturnType Vbl_GetSignatureRequired(boolean *Required);
+
+/**
+ * @brief  设置签名密钥（最多 16 字节，超长截断）；并计算镜像签名。
+ */
+Std_ReturnType Vbl_SetSignatureKey(const uint8 *Key, uint8 Length);
+Std_ReturnType Vbl_CalculateSignature(const uint8 *Data, uint32 Length,
+                                      uint8 *Signature);
+
+/**
+ * @brief  设置最小允许版本（防回滚下限）。
+ */
+Std_ReturnType Vbl_SetMinVersion(uint32 Version);
+/** @brief 读取当前有效应用版本（升级计数器）。 */
+Std_ReturnType Vbl_GetVersion(uint32 *Version);
+/** @brief 读取当前有效应用所在 bank（0=A，1=B）。 */
+Std_ReturnType Vbl_GetActiveBank(uint8 *Bank);
+/**
+ * @brief  回退到上一有效 bank：作废当前 bank 头并切换到另一个有效 bank。
+ */
+Std_ReturnType Vbl_Rollback(void);
 
 /**
  * @brief  擦除应用区（按页对齐）。
@@ -97,7 +151,7 @@ Std_ReturnType Vbl_MemoryMemDataRead(uint32 Address, uint8 *Data,
                                      uint32 Length);
 
 /**
- * @brief  OTA 主函数：整镜像 CRC 校验通过后写入有效应用头。
+ * @brief  OTA 主函数：整镜像 CRC 与签名校验通过后写入有效应用头并切换 bank。
  * @return E_OK 表示无错误；升级校验失败返回 E_NOT_OK。
  */
 Std_ReturnType Vbl_MainFunction(void);

@@ -7,6 +7,8 @@
 #include "EthIf.h"
 #include "Det.h"
 
+#include <string.h>
+
 #if defined(__GNUC__)
 #define TCPIP_WEAK  __attribute__((weak))
 #else
@@ -30,6 +32,7 @@ typedef struct TcpIp_SegmentType_tag {
     uint16  Length;
     uint32  RemoteAddr;
     uint16  RemotePort;
+    uint8   RemoteAddr6[16];
     boolean Used;
 } TcpIp_SegmentType;
 
@@ -37,12 +40,23 @@ typedef struct TcpIp_SocketType_tag {
     TcpIp_SockType        Type;
     TcpIp_ProtocolType    Protocol;
     TcpIp_SocketStateType State;
+    TcpIp_DomainType      Domain;
     boolean               Used;
     boolean               Legacy;
+    boolean               IsAccepted;
+    boolean               Listening;
+    uint8                 ListenSock;
     uint32                LocalAddr;
     uint16                LocalPort;
     uint32                RemoteAddr;
     uint16                RemotePort;
+    uint8                 LocalAddr6[16];
+    uint8                 RemoteAddr6[16];
+    uint8                 Backlog;
+    uint8                 AcceptQueue[BSW_CFG_TCPIP_MAX_BACKLOG];
+    uint8                 AcceptHead;
+    uint8                 AcceptTail;
+    uint8                 AcceptCount;
     TcpIp_SegmentType     TxQueue[TCPIP_SOCKET_QUEUE_DEPTH];
     uint8                 TxHead;
     uint8                 TxTail;
@@ -87,11 +101,24 @@ typedef struct TcpIp_ArpPendingType_tag {
     boolean Used;
 } TcpIp_ArpPendingType;
 
+typedef struct TcpIp_NdpEntryType_tag {
+    uint8   Ip6[16];
+    uint8   Mac[6];
+    uint16  Age;
+    boolean Valid;
+    boolean Static;
+} TcpIp_NdpEntryType;
+
+#define TCPIP_NDP_CACHE_SIZE        ((uint8)4U)
+#define TCPIP_IPV6_HEADER_LENGTH    ((uint16)40U)
+#define TCPIP_ICMPV6_NEXT_HEADER    ((uint8)58U)
+
 #define LIB_START_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
 static TcpIp_SocketType TcpIp_Sockets[TCPIP_NUM_SOCKETS];
 static TcpIp_ArpEntryType TcpIp_ArpCache[TCPIP_ARP_CACHE_SIZE];
+static TcpIp_NdpEntryType TcpIp_NdpCache[TCPIP_NDP_CACHE_SIZE];
 static TcpIp_ArpPendingType TcpIp_ArpPending[TCPIP_ARP_PENDING_COUNT];
 static TcpIp_StatisticsType TcpIp_Statistics;
 static uint8 TcpIp_IpTxBuffer[TCPIP_MTU];
@@ -103,6 +130,8 @@ static uint8 TcpIp_FragBuffer[TCPIP_MTU];
 static uint32 TcpIp_LocalIp;
 static uint32 TcpIp_Netmask;
 static uint32 TcpIp_GatewayIp;
+static uint8 TcpIp_LocalIpv6[TCPIP_IPV6_ADDR_LEN];
+static uint8 TcpIp_Ipv6Prefix;
 static uint16 TcpIp_IpId;
 static uint32 TcpIp_Tick;
 static boolean TcpIp_FragActive;
@@ -121,6 +150,26 @@ static boolean TcpIp_Initialized;
 #include "Lib_MemMap.h"
 
 static void TcpIp_HandleIpv4(const uint8 *packet, uint16 len);
+static void TcpIp_HandleIpv6(const uint8 *packet, uint16 len);
+static Std_ReturnType TcpIp_SendTcpSegment(TcpIp_SocketType *sock,
+                                           uint8 flags, uint32 seq,
+                                           uint32 ack, const uint8 *data,
+                                           uint16 len);
+static Std_ReturnType TcpIp_IpTransmit6(const uint8 *dstIp6, uint8 protocol,
+                                        const uint8 *payload,
+                                        uint16 payloadLen);
+static Std_ReturnType TcpIp_IpTransmit6From(const uint8 *srcIp6,
+                                            const uint8 *dstIp6,
+                                            uint8 protocol,
+                                            const uint8 *payload,
+                                            uint16 payloadLen);
+static void TcpIp_HandleTcpEx(TcpIp_DomainType domain, uint32 srcIp,
+                              uint32 dstIp, const uint8 *srcIp6,
+                              const uint8 *dstIp6, const uint8 *data,
+                              uint16 len);
+static void TcpIp_HandleUdp6(const uint8 *srcIp6, const uint8 *dstIp6,
+                             const uint8 *data, uint16 len);
+static Std_ReturnType TcpIp_SendNeighborSolicitation(const uint8 *target6);
 
 TCPIP_WEAK Std_ReturnType TcpIp_Hal_Transmit(uint16 sockId, const uint8 *data,
                                              uint16 len)
@@ -247,12 +296,22 @@ static void TcpIp_ResetSocket(TcpIp_SocketType *socket)
     socket->Type = TCPIP_SOCK_UDP;
     socket->Protocol = TCPIP_PROTOCOL_UDP;
     socket->State = TCPIP_SOCKET_STATE_CLOSED;
+    socket->Domain = TCPIP_AF_INET;
     socket->Used = FALSE;
     socket->Legacy = FALSE;
+    socket->IsAccepted = FALSE;
+    socket->Listening = FALSE;
+    socket->ListenSock = 0U;
     socket->LocalAddr = 0UL;
     socket->LocalPort = 0U;
     socket->RemoteAddr = 0UL;
     socket->RemotePort = 0U;
+    (void)memset(socket->LocalAddr6, 0, sizeof(socket->LocalAddr6));
+    (void)memset(socket->RemoteAddr6, 0, sizeof(socket->RemoteAddr6));
+    socket->Backlog = (uint8)BSW_CFG_TCPIP_MAX_BACKLOG;
+    socket->AcceptHead = 0U;
+    socket->AcceptTail = 0U;
+    socket->AcceptCount = 0U;
     socket->TxBytes = 0UL;
     socket->RxBytes = 0UL;
     socket->SndUna = 0UL;
@@ -556,6 +615,398 @@ static Std_ReturnType TcpIp_IpTransmit(uint32 dstIp, uint8 protocol,
 }
 
 /*==============================================================================
+ * IPv6 / ICMPv6 / NDP
+ *============================================================================*/
+static uint8 TcpIp_Ipv6PendingData[TCPIP_MTU];
+static uint16 TcpIp_Ipv6PendingLength;
+static uint8 TcpIp_Ipv6PendingTarget[16];
+static boolean TcpIp_Ipv6PendingUsed;
+
+static uint16 TcpIp_TransportChecksum6(uint8 protocol, const uint8 *srcIp6,
+                                       const uint8 *dstIp6, const uint8 *data,
+                                       uint16 len)
+{
+    uint32 sum = 0UL;
+    uint16 i;
+
+    for (i = 0U; i < 16U; i = (uint16)(i + 2U)) {
+        sum += (uint32)TcpIp_ReadBe16(&srcIp6[i]);
+        sum += (uint32)TcpIp_ReadBe16(&dstIp6[i]);
+    }
+    sum += (uint32)((len >> 16U) & 0xFFFFU);
+    sum += (uint32)(len & 0xFFFFU);
+    sum += (uint32)protocol;
+    sum = TcpIp_ChecksumAdd(sum, data, len);
+    return TcpIp_ChecksumFold(sum);
+}
+
+static boolean TcpIp_IsZero6(const uint8 *addr)
+{
+    uint8 i;
+
+    for (i = 0U; i < 16U; ++i) {
+        if (addr[i] != 0U) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static boolean TcpIp_IsLoopback6(const uint8 *addr)
+{
+    uint8 i;
+
+    for (i = 0U; i < 15U; ++i) {
+        if (addr[i] != 0U) {
+            return FALSE;
+        }
+    }
+    return (addr[15] == 1U) ? TRUE : FALSE;
+}
+
+static boolean TcpIp_IsLocal6(const uint8 *addr)
+{
+    return ((memcmp(addr, TcpIp_LocalIpv6, 16U) == 0) ||
+            (TcpIp_IsLoopback6(addr) != FALSE)) ? TRUE : FALSE;
+}
+
+static boolean TcpIp_IsMulticast6(const uint8 *addr)
+{
+    return (addr[0] == 0xFFU) ? TRUE : FALSE;
+}
+
+static void TcpIp_UpdateNdpEntry(const uint8 *ip6, const uint8 *mac,
+                                 boolean isStatic)
+{
+    uint8 i;
+    uint8 slot = TCPIP_NDP_CACHE_SIZE;
+    uint8 oldest = TCPIP_NDP_CACHE_SIZE;
+    uint16 oldestAge = 0U;
+
+    for (i = 0U; i < TCPIP_NDP_CACHE_SIZE; ++i) {
+        if ((TcpIp_NdpCache[i].Valid != FALSE) &&
+            (memcmp(TcpIp_NdpCache[i].Ip6, ip6, 16U) == 0)) {
+            if ((TcpIp_NdpCache[i].Static != FALSE) && (isStatic == FALSE)) {
+                return;
+            }
+            memcpy(TcpIp_NdpCache[i].Mac, mac, 6U);
+            TcpIp_NdpCache[i].Age = 0U;
+            if (isStatic != FALSE) {
+                TcpIp_NdpCache[i].Static = TRUE;
+            }
+            return;
+        }
+        if (TcpIp_NdpCache[i].Valid == FALSE) {
+            if (slot == TCPIP_NDP_CACHE_SIZE) {
+                slot = i;
+            }
+        } else if ((TcpIp_NdpCache[i].Static == FALSE) &&
+                   ((oldest == TCPIP_NDP_CACHE_SIZE) ||
+                    (TcpIp_NdpCache[i].Age >= oldestAge))) {
+            oldest = i;
+            oldestAge = TcpIp_NdpCache[i].Age;
+        }
+    }
+    if (slot == TCPIP_NDP_CACHE_SIZE) {
+        slot = oldest;
+    }
+    if (slot < TCPIP_NDP_CACHE_SIZE) {
+        memcpy(TcpIp_NdpCache[slot].Ip6, ip6, 16U);
+        memcpy(TcpIp_NdpCache[slot].Mac, mac, 6U);
+        TcpIp_NdpCache[slot].Age = 0U;
+        TcpIp_NdpCache[slot].Valid = TRUE;
+        TcpIp_NdpCache[slot].Static = isStatic;
+    }
+}
+
+static boolean TcpIp_LookupNdp(const uint8 *ip6, uint8 *mac)
+{
+    uint8 i;
+
+    for (i = 0U; i < TCPIP_NDP_CACHE_SIZE; ++i) {
+        if ((TcpIp_NdpCache[i].Valid != FALSE) &&
+            (memcmp(TcpIp_NdpCache[i].Ip6, ip6, 16U) == 0)) {
+            memcpy(mac, TcpIp_NdpCache[i].Mac, 6U);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static Std_ReturnType TcpIp_SendIpv6Frame(const uint8 *dstIp6,
+                                          const uint8 *packet, uint16 len)
+{
+    PduInfoType info;
+    uint8 mac[6];
+    uint8 mcastMac[6];
+
+    if (TcpIp_IsLocal6(dstIp6) != FALSE) {
+        if (len > TCPIP_MTU) {
+            return E_NOT_OK;
+        }
+        memcpy(TcpIp_LoopPacket, packet, len);
+        TcpIp_HandleIpv6(TcpIp_LoopPacket, len);
+        return E_OK;
+    }
+    info.SduDataPtr = (uint8 *)packet;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = len;
+    if (TcpIp_IsMulticast6(dstIp6) != FALSE) {
+        mcastMac[0] = 0x33U;
+        mcastMac[1] = 0x33U;
+        mcastMac[2] = dstIp6[12];
+        mcastMac[3] = dstIp6[13];
+        mcastMac[4] = dstIp6[14];
+        mcastMac[5] = dstIp6[15];
+        return EthIf_TransmitEx(ETHIF_PDU_IPV6, &info, mcastMac, 0U, 0U);
+    }
+    if (TcpIp_LookupNdp(dstIp6, mac) == FALSE) {
+        if (TcpIp_Ipv6PendingUsed == FALSE) {
+            uint8 solicited[16];
+
+            memcpy(solicited, dstIp6, 16U);
+            solicited[0] = 0xFFU;
+            solicited[1] = 0x02U;
+            solicited[2] = 0U;
+            solicited[3] = 0U;
+            solicited[4] = 0U;
+            solicited[5] = 0U;
+            solicited[6] = 0U;
+            solicited[7] = 0U;
+            solicited[8] = 0U;
+            solicited[9] = 0U;
+            solicited[10] = 0U;
+            solicited[11] = 1U;
+            solicited[12] = 0xFFU;
+            solicited[13] = dstIp6[13];
+            solicited[14] = dstIp6[14];
+            solicited[15] = dstIp6[15];
+            (void)TcpIp_SendNeighborSolicitation(solicited);
+            memcpy(TcpIp_Ipv6PendingTarget, dstIp6, 16U);
+            memcpy(TcpIp_Ipv6PendingData, packet, len);
+            TcpIp_Ipv6PendingLength = len;
+            TcpIp_Ipv6PendingUsed = TRUE;
+        }
+        return E_NOT_OK;
+    }
+    return EthIf_TransmitEx(ETHIF_PDU_IPV6, &info, mac, 0U, 0U);
+}
+
+static Std_ReturnType TcpIp_IpTransmit6From(const uint8 *srcIp6,
+                                            const uint8 *dstIp6,
+                                            uint8 protocol,
+                                            const uint8 *payload,
+                                            uint16 payloadLen)
+{
+    uint16 totalLen;
+
+    if (payloadLen > (uint16)(TCPIP_MTU - TCPIP_IPV6_HEADER_LENGTH)) {
+        return E_NOT_OK;
+    }
+    totalLen = (uint16)(TCPIP_IPV6_HEADER_LENGTH + payloadLen);
+    TcpIp_IpTxBuffer[0] = 0x60U;
+    TcpIp_IpTxBuffer[1] = 0U;
+    TcpIp_IpTxBuffer[2] = 0U;
+    TcpIp_IpTxBuffer[3] = 0U;
+    TcpIp_WriteBe16(&TcpIp_IpTxBuffer[4], payloadLen);
+    TcpIp_IpTxBuffer[6] = protocol;
+    TcpIp_IpTxBuffer[7] = 64U;
+    memcpy(&TcpIp_IpTxBuffer[8], srcIp6, 16U);
+    memcpy(&TcpIp_IpTxBuffer[24], dstIp6, 16U);
+    memcpy(&TcpIp_IpTxBuffer[40], payload, payloadLen);
+    return TcpIp_SendIpv6Frame(dstIp6, TcpIp_IpTxBuffer, totalLen);
+}
+
+static Std_ReturnType TcpIp_IpTransmit6(const uint8 *dstIp6, uint8 protocol,
+                                        const uint8 *payload,
+                                        uint16 payloadLen)
+{
+    return TcpIp_IpTransmit6From(TcpIp_LocalIpv6, dstIp6, protocol, payload,
+                                 payloadLen);
+}
+
+static Std_ReturnType TcpIp_SendNeighborSolicitation(const uint8 *target6)
+{
+    uint8 ns[32];
+    uint8 src6[16];
+    uint8 mac[6];
+    PduInfoType info;
+    uint8 mcast[6];
+    uint16 checksum;
+
+    memset(ns, 0, sizeof(ns));
+    ns[0] = 135U;
+    ns[1] = 0U;
+    memcpy(&ns[8], target6, 16U);
+    ns[24] = 1U;
+    ns[25] = 1U;
+    Eth_GetMacAddr(0U, mac);
+    memcpy(&ns[26], mac, 6U);
+    if (TcpIp_IsZero6(TcpIp_LocalIpv6) == FALSE) {
+        memcpy(src6, TcpIp_LocalIpv6, 16U);
+    } else {
+        memset(src6, 0, 16U);
+    }
+    checksum = TcpIp_TransportChecksum6(TCPIP_ICMPV6_NEXT_HEADER, src6,
+                                        target6, ns, 32U);
+    TcpIp_WriteBe16(&ns[2], checksum);
+    memset(TcpIp_IpTxBuffer, 0, TCPIP_IPV6_HEADER_LENGTH);
+    TcpIp_IpTxBuffer[0] = 0x60U;
+    TcpIp_WriteBe16(&TcpIp_IpTxBuffer[4], 32U);
+    TcpIp_IpTxBuffer[6] = TCPIP_ICMPV6_NEXT_HEADER;
+    TcpIp_IpTxBuffer[7] = 255U;
+    memcpy(&TcpIp_IpTxBuffer[8], src6, 16U);
+    memcpy(&TcpIp_IpTxBuffer[24], target6, 16U);
+    memcpy(&TcpIp_IpTxBuffer[40], ns, 32U);
+    info.SduDataPtr = TcpIp_IpTxBuffer;
+    info.SduMetaDataPtr = NULL_PTR;
+    info.SduLength = (PduLengthType)(TCPIP_IPV6_HEADER_LENGTH + 32U);
+    mcast[0] = 0x33U;
+    mcast[1] = 0x33U;
+    mcast[2] = target6[12];
+    mcast[3] = target6[13];
+    mcast[4] = target6[14];
+    mcast[5] = target6[15];
+    ++TcpIp_Statistics.NdpSent;
+    return EthIf_TransmitEx(ETHIF_PDU_IPV6, &info, mcast, 0U, 0U);
+}
+
+static void TcpIp_HandleIcmpv6(const uint8 *srcIp6, const uint8 *dstIp6,
+                               const uint8 *data, uint16 len)
+{
+    uint16 checksum;
+    uint8 mac[6];
+
+    if (len < 8U) {
+        return;
+    }
+    if ((TcpIp_TransportChecksum6(TCPIP_ICMPV6_NEXT_HEADER, srcIp6, dstIp6,
+                                  data, len)) != 0U) {
+        return;
+    }
+    if ((data[0] == 128U) && (data[1] == 0U)) {
+        if (len > TCPIP_MTU) {
+            return;
+        }
+        memcpy(TcpIp_IcmpBuffer, data, len);
+        TcpIp_IcmpBuffer[0] = 129U;
+        TcpIp_IcmpBuffer[2] = 0U;
+        TcpIp_IcmpBuffer[3] = 0U;
+        checksum = TcpIp_TransportChecksum6(TCPIP_ICMPV6_NEXT_HEADER,
+                                            TcpIp_LocalIpv6, srcIp6,
+                                            TcpIp_IcmpBuffer, len);
+        TcpIp_WriteBe16(&TcpIp_IcmpBuffer[2], checksum);
+        (void)TcpIp_IpTransmit6(srcIp6, TCPIP_ICMPV6_NEXT_HEADER,
+                                TcpIp_IcmpBuffer, len);
+        ++TcpIp_Statistics.Icmpv6Echo;
+    } else if ((data[0] == 135U) && (len >= 24U)) {
+        boolean hasSrcOption = FALSE;
+
+        if ((len >= 32U) && (data[24] == 1U) && (data[25] == 1U)) {
+            memcpy(mac, &data[26], 6U);
+            TcpIp_UpdateNdpEntry(srcIp6, mac, FALSE);
+            hasSrcOption = TRUE;
+        }
+        ++TcpIp_Statistics.NdpReceived;
+        if (memcmp(&data[8], TcpIp_LocalIpv6, 16U) == 0) {
+            uint8 na[32];
+
+            memset(na, 0, sizeof(na));
+            na[0] = 136U;
+            na[4] = 0x60U;
+            memcpy(&na[8], TcpIp_LocalIpv6, 16U);
+            na[24] = 2U;
+            na[25] = 1U;
+            Eth_GetMacAddr(0U, mac);
+            memcpy(&na[26], mac, 6U);
+            checksum = TcpIp_TransportChecksum6(TCPIP_ICMPV6_NEXT_HEADER,
+                                                TcpIp_LocalIpv6, srcIp6,
+                                                na, 32U);
+            TcpIp_WriteBe16(&na[2], checksum);
+            (void)TcpIp_IpTransmit6(srcIp6, TCPIP_ICMPV6_NEXT_HEADER, na,
+                                    32U);
+        }
+        (void)hasSrcOption;
+    } else if ((data[0] == 136U) && (len >= 24U)) {
+        if ((len >= 32U) && (data[24] == 2U) && (data[25] == 1U)) {
+            memcpy(mac, &data[26], 6U);
+            TcpIp_UpdateNdpEntry(srcIp6, mac, FALSE);
+            ++TcpIp_Statistics.NdpReceived;
+            if ((TcpIp_Ipv6PendingUsed != FALSE) &&
+                (memcmp(srcIp6, TcpIp_Ipv6PendingTarget, 16U) == 0)) {
+                PduInfoType info;
+
+                info.SduDataPtr = TcpIp_Ipv6PendingData;
+                info.SduMetaDataPtr = NULL_PTR;
+                info.SduLength = TcpIp_Ipv6PendingLength;
+                TcpIp_Ipv6PendingUsed = FALSE;
+                (void)EthIf_TransmitEx(ETHIF_PDU_IPV6, &info, mac, 0U, 0U);
+            }
+        }
+    } else {
+        /* 其它 ICMPv6 类型忽略。 */
+    }
+}
+
+static void TcpIp_HandleIpv6(const uint8 *packet, uint16 len)
+{
+    uint16 payloadLen;
+    uint8 nextHeader;
+    const uint8 *src6;
+    const uint8 *dst6;
+    const uint8 *payload;
+    uint16 offset;
+
+    if ((len < TCPIP_IPV6_HEADER_LENGTH) || ((packet[0] >> 4U) != 6U)) {
+        ++TcpIp_Statistics.IpDropped;
+        return;
+    }
+    payloadLen = TcpIp_ReadBe16(&packet[4]);
+    if ((uint32)TCPIP_IPV6_HEADER_LENGTH + (uint32)payloadLen > (uint32)len) {
+        ++TcpIp_Statistics.IpDropped;
+        return;
+    }
+    nextHeader = packet[6];
+    src6 = &packet[8];
+    dst6 = &packet[24];
+    if ((TcpIp_IsLocal6(dst6) == FALSE) &&
+        (TcpIp_IsMulticast6(dst6) == FALSE)) {
+        ++TcpIp_Statistics.IpDropped;
+        return;
+    }
+    offset = TCPIP_IPV6_HEADER_LENGTH;
+    while ((nextHeader == 0U) || (nextHeader == 43U) || (nextHeader == 60U)) {
+        uint16 extLen;
+
+        if ((uint16)(offset + 2U) > len) {
+            ++TcpIp_Statistics.IpDropped;
+            return;
+        }
+        extLen = (uint16)(((uint16)packet[offset + 1U] + 1U) * 8U);
+        if ((uint16)(offset + extLen) > len) {
+            ++TcpIp_Statistics.IpDropped;
+            return;
+        }
+        nextHeader = packet[offset];
+        offset = (uint16)(offset + extLen);
+    }
+    payload = &packet[offset];
+    payloadLen = (uint16)(TCPIP_IPV6_HEADER_LENGTH + payloadLen - offset);
+    ++TcpIp_Statistics.IpRx;
+    ++TcpIp_Statistics.Ipv6Rx;
+    if (nextHeader == TCPIP_ICMPV6_NEXT_HEADER) {
+        TcpIp_HandleIcmpv6(src6, dst6, payload, payloadLen);
+    } else if (nextHeader == TCPIP_IP_PROTO_UDP) {
+        TcpIp_HandleUdp6(src6, dst6, payload, payloadLen);
+    } else if (nextHeader == TCPIP_IP_PROTO_TCP) {
+        TcpIp_HandleTcpEx(TCPIP_AF_INET6, 0UL, 0UL, src6, dst6,
+                          payload, payloadLen);
+    } else {
+        /* 未支持的下一个头部类型。 */
+    }
+}
+
+/*==============================================================================
  * UDP / ICMP
  *============================================================================*/
 static void TcpIp_HandleUdp(uint32 srcIp, uint32 dstIp, const uint8 *data,
@@ -610,6 +1061,70 @@ static void TcpIp_HandleUdp(uint32 srcIp, uint32 dstIp, const uint8 *data,
         seg->Length = payloadLen;
         seg->RemoteAddr = srcIp;
         seg->RemotePort = srcPort;
+        memset(seg->RemoteAddr6, 0, sizeof(seg->RemoteAddr6));
+        seg->Used = TRUE;
+        sock->RxHead =
+            (uint8)((sock->RxHead + 1U) % TCPIP_SOCKET_QUEUE_DEPTH);
+        ++sock->RxCount;
+        sock->RxBytes += (uint32)payloadLen;
+        ++TcpIp_Statistics.UdpRx;
+        TcpIp_Notify((TcpIp_SockIdType)i, TCPIP_EVENT_RX);
+        return;
+    }
+}
+
+static void TcpIp_HandleUdp6(const uint8 *srcIp6, const uint8 *dstIp6,
+                             const uint8 *data, uint16 len)
+{
+    uint16 srcPort;
+    uint16 dstPort;
+    uint16 udpLen;
+    uint16 checksum;
+    uint16 payloadLen;
+    uint8 i;
+    TcpIp_SocketType *sock;
+    TcpIp_SegmentType *seg;
+
+    if ((len < 8U) || (TcpIp_IsMulticast6(dstIp6) != FALSE)) {
+        return;
+    }
+    srcPort = TcpIp_ReadBe16(&data[0]);
+    dstPort = TcpIp_ReadBe16(&data[2]);
+    udpLen = TcpIp_ReadBe16(&data[4]);
+    checksum = TcpIp_ReadBe16(&data[6]);
+    if ((udpLen < 8U) || (udpLen > len) || (checksum == 0U)) {
+        return;
+    }
+    if (TcpIp_TransportChecksum6(TCPIP_IP_PROTO_UDP, srcIp6, dstIp6, data,
+                                 udpLen) != 0U) {
+        return;
+    }
+    payloadLen = (uint16)(udpLen - 8U);
+    if (payloadLen > TCPIP_SOCKET_BUFFER_SIZE) {
+        return;
+    }
+    for (i = 0U; i < TCPIP_NUM_SOCKETS; ++i) {
+        sock = &TcpIp_Sockets[i];
+        if ((sock->Used == FALSE) || (sock->Legacy != FALSE) ||
+            (sock->Domain != TCPIP_AF_INET6) ||
+            (sock->Type != TCPIP_SOCK_UDP) ||
+            (sock->State != TCPIP_SOCKET_STATE_OPEN)) {
+            continue;
+        }
+        if ((sock->LocalPort != dstPort) ||
+            ((TcpIp_IsZero6(sock->LocalAddr6) == FALSE) &&
+             (memcmp(sock->LocalAddr6, dstIp6, 16U) != 0))) {
+            continue;
+        }
+        if (sock->RxCount >= TCPIP_SOCKET_QUEUE_DEPTH) {
+            return;
+        }
+        seg = &sock->RxQueue[sock->RxHead];
+        TcpIp_CopyBytes(seg->Data, &data[8], payloadLen);
+        seg->Length = payloadLen;
+        seg->RemoteAddr = 0UL;
+        seg->RemotePort = srcPort;
+        memcpy(seg->RemoteAddr6, srcIp6, 16U);
         seg->Used = TRUE;
         sock->RxHead =
             (uint8)((sock->RxHead + 1U) % TCPIP_SOCKET_QUEUE_DEPTH);
@@ -671,6 +1186,21 @@ static Std_ReturnType TcpIp_SendTcpSegment(TcpIp_SocketType *sock, uint8 flags,
     if (len > 0U) {
         TcpIp_CopyBytes(&TcpIp_TransportBuffer[20], data, len);
     }
+    if (sock->Domain == TCPIP_AF_INET6) {
+        const uint8 *src6 = (TcpIp_IsZero6(sock->LocalAddr6) == FALSE)
+                                ? sock->LocalAddr6 : TcpIp_LocalIpv6;
+
+        checksum = TcpIp_TransportChecksum6(TCPIP_IP_PROTO_TCP, src6,
+                                            sock->RemoteAddr6,
+                                            TcpIp_TransportBuffer, total);
+        TcpIp_WriteBe16(&TcpIp_TransportBuffer[16], checksum);
+        if ((flags & (TCPIP_TCP_SYN | TCPIP_TCP_FIN | TCPIP_TCP_PSH)) != 0U) {
+            ++TcpIp_Statistics.TcpTx;
+        }
+        return TcpIp_IpTransmit6From(src6, sock->RemoteAddr6,
+                                     TCPIP_IP_PROTO_TCP,
+                                     TcpIp_TransportBuffer, total);
+    }
     srcIp = (sock->LocalAddr != 0UL) ? sock->LocalAddr : TcpIp_LocalIp;
     checksum = TcpIp_TransportChecksum(TCPIP_IP_PROTO_TCP, srcIp,
                                        sock->RemoteAddr, TcpIp_TransportBuffer,
@@ -693,6 +1223,7 @@ static void TcpIp_CloseInternal(TcpIp_SockIdType sockId, boolean notify)
     TcpIp_ResetQueues(sock);
     sock->State = TCPIP_SOCKET_STATE_CLOSED;
     sock->Used = FALSE;
+    sock->Listening = FALSE;
     sock->TcpInFlight = FALSE;
     sock->TcpFinInFlight = FALSE;
     sock->ClosePending = FALSE;
@@ -749,7 +1280,8 @@ static void TcpIp_ServiceTcpTx(TcpIp_SockIdType sockId)
 }
 
 static void TcpIp_RxPushData(TcpIp_SocketType *sock, const uint8 *data,
-                             uint16 len, uint32 remoteAddr, uint16 remotePort)
+                             uint16 len, uint32 remoteAddr, uint16 remotePort,
+                             const uint8 *remoteAddr6)
 {
     uint16 offset = 0U;
     TcpIp_SegmentType *seg;
@@ -768,6 +1300,11 @@ static void TcpIp_RxPushData(TcpIp_SocketType *sock, const uint8 *data,
         seg->Length = chunk;
         seg->RemoteAddr = remoteAddr;
         seg->RemotePort = remotePort;
+        if (remoteAddr6 != NULL_PTR) {
+            memcpy(seg->RemoteAddr6, remoteAddr6, 16U);
+        } else {
+            memset(seg->RemoteAddr6, 0, sizeof(seg->RemoteAddr6));
+        }
         seg->Used = TRUE;
         sock->RxHead =
             (uint8)((sock->RxHead + 1U) % TCPIP_SOCKET_QUEUE_DEPTH);
@@ -777,8 +1314,35 @@ static void TcpIp_RxPushData(TcpIp_SocketType *sock, const uint8 *data,
     }
 }
 
+static int TcpIp_AcceptQueuePush(TcpIp_SocketType *listener, uint8 childId)
+{
+    uint8 limit = listener->Backlog;
+
+    if ((limit == 0U) || (limit > (uint8)BSW_CFG_TCPIP_MAX_BACKLOG)) {
+        limit = (uint8)BSW_CFG_TCPIP_MAX_BACKLOG;
+    }
+    if (listener->AcceptCount >= limit) {
+        return -1;
+    }
+    listener->AcceptQueue[listener->AcceptHead] = childId;
+    listener->AcceptHead =
+        (uint8)((listener->AcceptHead + 1U) %
+                (uint8)BSW_CFG_TCPIP_MAX_BACKLOG);
+    ++listener->AcceptCount;
+    return 0;
+}
+
 static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
                             uint16 len)
+{
+    TcpIp_HandleTcpEx(TCPIP_AF_INET, srcIp, dstIp, NULL_PTR, NULL_PTR, data,
+                      len);
+}
+
+static void TcpIp_HandleTcpEx(TcpIp_DomainType domain, uint32 srcIp,
+                              uint32 dstIp, const uint8 *srcIp6,
+                              const uint8 *dstIp6, const uint8 *data,
+                              uint16 len)
 {
     uint16 srcPort;
     uint16 dstPort;
@@ -793,6 +1357,7 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
     uint8 i;
     const uint8 *payload;
     boolean accepted;
+    boolean isV6 = (domain == TCPIP_AF_INET6) ? TRUE : FALSE;
 
     if (len < 20U) {
         return;
@@ -801,8 +1366,13 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
     if ((headerLen < 20U) || (headerLen > len)) {
         return;
     }
-    checksum = TcpIp_TransportChecksum(TCPIP_IP_PROTO_TCP, srcIp, dstIp, data,
-                                       len);
+    if (isV6 != FALSE) {
+        checksum = TcpIp_TransportChecksum6(TCPIP_IP_PROTO_TCP, srcIp6,
+                                            dstIp6, data, len);
+    } else {
+        checksum = TcpIp_TransportChecksum(TCPIP_IP_PROTO_TCP, srcIp, dstIp,
+                                           data, len);
+    }
     if (checksum != 0U) {
         return;
     }
@@ -817,15 +1387,30 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
 
     /* 优先匹配已连接套接字，其次匹配监听套接字。 */
     for (i = 0U; i < TCPIP_NUM_SOCKETS; ++i) {
+        boolean addrMatch;
+        boolean localMatch;
+
         sock = &TcpIp_Sockets[i];
+        if (isV6 != FALSE) {
+            addrMatch = (memcmp(sock->RemoteAddr6, srcIp6, 16U) == 0)
+                            ? TRUE : FALSE;
+            localMatch = ((TcpIp_IsZero6(sock->LocalAddr6) != FALSE) ||
+                          (memcmp(sock->LocalAddr6, dstIp6, 16U) == 0))
+                             ? TRUE : FALSE;
+        } else {
+            addrMatch = (sock->RemoteAddr == srcIp) ? TRUE : FALSE;
+            localMatch = ((sock->LocalAddr == 0UL) ||
+                          (sock->LocalAddr == dstIp)) ? TRUE : FALSE;
+        }
         if ((sock->Used == TRUE) && (sock->Legacy == FALSE) &&
+            (sock->Domain == domain) &&
             (sock->Type == TCPIP_SOCK_TCP) &&
             (sock->State != TCPIP_SOCKET_STATE_CLOSED) &&
             (sock->State != TCPIP_SOCKET_STATE_LISTEN) &&
             (sock->State != TCPIP_SOCKET_STATE_TIME_WAIT) &&
             (sock->LocalPort == dstPort) &&
             (sock->RemotePort == srcPort) &&
-            (sock->RemoteAddr == srcIp)) {
+            (addrMatch != FALSE) && (localMatch != FALSE)) {
             sockId = i;
             break;
         }
@@ -833,12 +1418,23 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
     }
     if (sock == NULL_PTR) {
         for (i = 0U; i < TCPIP_NUM_SOCKETS; ++i) {
+            boolean localMatch;
+
             sock = &TcpIp_Sockets[i];
+            if (isV6 != FALSE) {
+                localMatch = ((TcpIp_IsZero6(sock->LocalAddr6) != FALSE) ||
+                              (memcmp(sock->LocalAddr6, dstIp6, 16U) == 0))
+                                 ? TRUE : FALSE;
+            } else {
+                localMatch = ((sock->LocalAddr == 0UL) ||
+                              (sock->LocalAddr == dstIp)) ? TRUE : FALSE;
+            }
             if ((sock->Used == TRUE) && (sock->Legacy == FALSE) &&
+                (sock->Domain == domain) &&
                 (sock->Type == TCPIP_SOCK_TCP) &&
-                (sock->State == TCPIP_SOCKET_STATE_LISTEN) &&
-                (sock->LocalPort == dstPort) &&
-                ((sock->LocalAddr == 0UL) || (sock->LocalAddr == dstIp))) {
+                (sock->Listening != FALSE) &&
+                (sock->State != TCPIP_SOCKET_STATE_CLOSED) &&
+                (sock->LocalPort == dstPort) && (localMatch != FALSE)) {
                 sockId = i;
                 break;
             }
@@ -856,11 +1452,17 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
         return;
     }
 
-    if (sock->State == TCPIP_SOCKET_STATE_LISTEN) {
-        if (((flags & TCPIP_TCP_SYN) != 0U) &&
-            ((flags & TCPIP_TCP_ACK) == 0U)) {
+    if (((flags & TCPIP_TCP_SYN) != 0U) &&
+        ((flags & TCPIP_TCP_ACK) == 0U) &&
+        (sock->Listening != FALSE)) {
+        if (sock->State == TCPIP_SOCKET_STATE_LISTEN) {
+            /* 兼容旧语义：首个连接直接落在监听套接字自身。 */
             sock->RemoteAddr = srcIp;
             sock->RemotePort = srcPort;
+            if (isV6 != FALSE) {
+                memcpy(sock->LocalAddr6, dstIp6, 16U);
+                memcpy(sock->RemoteAddr6, srcIp6, 16U);
+            }
             sock->RcvNxt = seq + 1UL;
             sock->SndUna = 0x10000000UL + ((uint32)sockId << 16U) +
                            (TcpIp_Tick & 0xFFFFUL);
@@ -869,11 +1471,66 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
             sock->CloseNotified = FALSE;
             sock->SynTimer = 0U;
             sock->RetransCount = 0U;
-            (void)TcpIp_SendTcpSegment(sock,
-                                       (uint8)(TCPIP_TCP_SYN | TCPIP_TCP_ACK),
-                                       sock->SndUna, sock->RcvNxt, NULL_PTR,
-                                       0U);
+            sock->IsAccepted = FALSE;
+            (void)TcpIp_SendTcpSegment(
+                sock, (uint8)(TCPIP_TCP_SYN | TCPIP_TCP_ACK),
+                sock->SndUna, sock->RcvNxt, NULL_PTR, 0U);
+            return;
         }
+        {
+            TcpIp_SocketType *listener = sock;
+            TcpIp_SocketType *child = NULL_PTR;
+            uint8 childId = 0U;
+
+            if (listener->AcceptCount >=
+                ((listener->Backlog == 0U) ? 1U : listener->Backlog)) {
+                ++TcpIp_Statistics.TcpRejected;
+                return;
+            }
+            for (i = 0U; i < TCPIP_NUM_SOCKETS; ++i) {
+                if ((TcpIp_Sockets[i].Used == FALSE) &&
+                    (i != sockId)) {
+                    child = &TcpIp_Sockets[i];
+                    childId = i;
+                    break;
+                }
+            }
+            if (child == NULL_PTR) {
+                ++TcpIp_Statistics.TcpRejected;
+                return;
+            }
+            TcpIp_ResetSocket(child);
+            child->Used = TRUE;
+            child->Type = TCPIP_SOCK_TCP;
+            child->Protocol = TCPIP_PROTOCOL_TCP;
+            child->Domain = domain;
+            child->IsAccepted = TRUE;
+            child->ListenSock = sockId;
+            child->LocalPort = listener->LocalPort;
+            child->Callback = listener->Callback;
+            if (isV6 != FALSE) {
+                memcpy(child->LocalAddr6, dstIp6, 16U);
+                memcpy(child->RemoteAddr6, srcIp6, 16U);
+            } else {
+                child->LocalAddr = dstIp;
+                child->RemoteAddr = srcIp;
+            }
+            child->RemotePort = srcPort;
+            child->RcvNxt = seq + 1UL;
+            child->SndUna = 0x10000000UL + ((uint32)childId << 16U) +
+                            (TcpIp_Tick & 0xFFFFUL);
+            child->SndNxt = child->SndUna + 1UL;
+            child->State = TCPIP_SOCKET_STATE_SYN_RECEIVED;
+            child->CloseNotified = FALSE;
+            child->SynTimer = 0U;
+            child->RetransCount = 0U;
+            (void)TcpIp_SendTcpSegment(
+                child, (uint8)(TCPIP_TCP_SYN | TCPIP_TCP_ACK),
+                child->SndUna, child->RcvNxt, NULL_PTR, 0U);
+        }
+        return;
+    }
+    if (sock->State == TCPIP_SOCKET_STATE_LISTEN) {
         return;
     }
 
@@ -896,6 +1553,14 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
         if (((flags & TCPIP_TCP_ACK) != 0U) && (ack == sock->SndNxt)) {
             sock->SndUna = ack;
             sock->State = TCPIP_SOCKET_STATE_ESTABLISHED;
+            ++TcpIp_Statistics.TcpAccepted;
+            if (sock->IsAccepted != FALSE) {
+                TcpIp_SocketType *listener =
+                    &TcpIp_Sockets[sock->ListenSock];
+                if (TcpIp_AcceptQueuePush(listener, sockId) != 0) {
+                    /* 队列满时仍保留连接，但不上送 accept 队列。 */
+                }
+            }
             TcpIp_Notify(sockId, TCPIP_EVENT_CONNECTED);
         } else {
             return;
@@ -944,7 +1609,8 @@ static void TcpIp_HandleTcp(uint32 srcIp, uint32 dstIp, const uint8 *data,
                                           (TCPIP_SOCKET_BUFFER_SIZE - 1U)) /
                                          TCPIP_SOCKET_BUFFER_SIZE);
                 if (needed <= freeSlots) {
-                    TcpIp_RxPushData(sock, payload, dataLen, srcIp, srcPort);
+                    TcpIp_RxPushData(sock, payload, dataLen, srcIp, srcPort,
+                                     (isV6 != FALSE) ? srcIp6 : NULL_PTR);
                     sock->RcvNxt += (uint32)dataLen;
                     accepted = TRUE;
                 }
@@ -1196,6 +1862,7 @@ void TcpIp_Init(void)
     }
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_IPV4, TcpIp_RxIndication);
     (void)EthIf_RegisterRxHandler(ETHIF_PDU_ARP, TcpIp_RxIndication);
+    (void)EthIf_RegisterRxHandler(ETHIF_PDU_IPV6, TcpIp_RxIndication);
 
     for (i = 0U; i < TCPIP_NUM_SOCKETS; ++i) {
         TcpIp_ResetSocket(&TcpIp_Sockets[i]);
@@ -1215,6 +1882,19 @@ void TcpIp_Init(void)
     TcpIp_LocalIp = TCPIP_LOCAL_IP;
     TcpIp_Netmask = TCPIP_LOCAL_NETMASK;
     TcpIp_GatewayIp = TCPIP_GATEWAY_IP;
+    {
+        static const uint8 local6[TCPIP_IPV6_ADDR_LEN] =
+            TCPIP_LOCAL_IPV6_DEFAULT;
+
+        memcpy(TcpIp_LocalIpv6, local6, TCPIP_IPV6_ADDR_LEN);
+    }
+    TcpIp_Ipv6Prefix = 64U;
+    TcpIp_Ipv6PendingUsed = FALSE;
+    for (i = 0U; i < TCPIP_NDP_CACHE_SIZE; ++i) {
+        TcpIp_NdpCache[i].Valid = FALSE;
+        TcpIp_NdpCache[i].Static = FALSE;
+        TcpIp_NdpCache[i].Age = 0U;
+    }
     TcpIp_IpId = 0U;
     TcpIp_Tick = 0UL;
     TcpIp_FragActive = FALSE;
@@ -1242,8 +1922,10 @@ void TcpIp_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
         TcpIp_HandleArp(PduInfoPtr->SduDataPtr, PduInfoPtr->SduLength);
     } else if (RxPduId == ETHIF_PDU_IPV4) {
         TcpIp_HandleIpv4(PduInfoPtr->SduDataPtr, PduInfoPtr->SduLength);
+    } else if (RxPduId == ETHIF_PDU_IPV6) {
+        TcpIp_HandleIpv6(PduInfoPtr->SduDataPtr, PduInfoPtr->SduLength);
     } else {
-        /* IPv6 或未支持 PDU 忽略。 */
+        /* 未支持 PDU 忽略。 */
     }
 }
 
@@ -1264,6 +1946,15 @@ void TcpIp_MainFunction(void)
             ++TcpIp_ArpCache[i].Age;
             if (TcpIp_ArpCache[i].Age >= TCPIP_ARP_AGING_CYCLES) {
                 TcpIp_ArpCache[i].Valid = FALSE;
+            }
+        }
+    }
+    for (i = 0U; i < TCPIP_NDP_CACHE_SIZE; ++i) {
+        if ((TcpIp_NdpCache[i].Valid != FALSE) &&
+            (TcpIp_NdpCache[i].Static == FALSE)) {
+            ++TcpIp_NdpCache[i].Age;
+            if (TcpIp_NdpCache[i].Age >= TCPIP_ARP_AGING_CYCLES) {
+                TcpIp_NdpCache[i].Valid = FALSE;
             }
         }
     }
@@ -1467,6 +2158,7 @@ Std_ReturnType TcpIp_CloseSocket(uint16 sockId)
     TcpIp_ResetQueues(sock);
     sock->State = TCPIP_SOCKET_STATE_CLOSED;
     sock->Used = FALSE;
+    sock->Listening = FALSE;
     sock->LocalPort = 0U;
     return E_OK;
 }
@@ -1630,6 +2322,11 @@ Std_ReturnType TcpIp_ReceiveFrom(TcpIp_SockIdType sockId, uint8 *data,
     if (pRemoteAddr != NULL_PTR) {
         pRemoteAddr->addr = segment->RemoteAddr;
         pRemoteAddr->port = segment->RemotePort;
+        if (sock->Domain == TCPIP_AF_INET6) {
+            memcpy(pRemoteAddr->addr6, segment->RemoteAddr6, 16U);
+        } else {
+            memset(pRemoteAddr->addr6, 0, sizeof(pRemoteAddr->addr6));
+        }
     }
     segment->Used = FALSE;
     sock->RxTail = (uint8)((sock->RxTail + 1U) % TCPIP_SOCKET_QUEUE_DEPTH);
@@ -1647,9 +2344,15 @@ TcpIp_SockIdType TcpIp_Socket(TcpIp_SockType type, uint8 domain)
 {
     uint8 i;
 
-    if ((TcpIp_Initialized == FALSE) || (domain != TCPIP_AF_INET)) {
+    if ((TcpIp_Initialized == FALSE) ||
+        ((domain != TCPIP_AF_INET) && (domain != TCPIP_AF_INET6))) {
         return TCPIP_INVALID_SOCKET;
     }
+#if (BSW_CFG_TCPIP_IPV6_ENABLE != STD_ON)
+    if (domain == TCPIP_AF_INET6) {
+        return TCPIP_INVALID_SOCKET;
+    }
+#endif
     if ((type != TCPIP_SOCK_UDP) && (type != TCPIP_SOCK_TCP) &&
         (type != TCPIP_SOCK_RAW)) {
         return TCPIP_INVALID_SOCKET;
@@ -1658,6 +2361,7 @@ TcpIp_SockIdType TcpIp_Socket(TcpIp_SockType type, uint8 domain)
         if (TcpIp_Sockets[i].Used == FALSE) {
             TcpIp_ResetSocket(&TcpIp_Sockets[i]);
             TcpIp_Sockets[i].Used = TRUE;
+            TcpIp_Sockets[i].Domain = domain;
             TcpIp_Sockets[i].Type = type;
             TcpIp_Sockets[i].Protocol =
                 (type == TCPIP_SOCK_TCP) ? TCPIP_PROTOCOL_TCP
@@ -1692,7 +2396,16 @@ Std_ReturnType TcpIp_Bind(TcpIp_SockIdType sockId,
         BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_INIT, BSW_E_PARAM_STATE);
         return E_NOT_OK;
     }
-    sock->LocalAddr = pAddr->addr;
+    if (sock->Domain == TCPIP_AF_INET6) {
+        if (TcpIp_IsZero6(pAddr->addr6) != FALSE) {
+            memcpy(sock->LocalAddr6, TcpIp_LocalIpv6, 16U);
+        } else {
+            memcpy(sock->LocalAddr6, pAddr->addr6, 16U);
+        }
+        sock->LocalAddr = 0UL;
+    } else {
+        sock->LocalAddr = pAddr->addr;
+    }
     sock->LocalPort = pAddr->port;
     sock->State = (sock->Type == TCPIP_SOCK_TCP)
                       ? TCPIP_SOCKET_STATE_BOUND
@@ -1738,17 +2451,32 @@ Std_ReturnType TcpIp_SendTo(TcpIp_SockIdType sockId, const uint8 *pData,
     TcpIp_WriteBe16(&TcpIp_TransportBuffer[4], total);
     TcpIp_WriteBe16(&TcpIp_TransportBuffer[6], 0U);
     TcpIp_CopyBytes(&TcpIp_TransportBuffer[8], pData, len);
-    checksum = TcpIp_TransportChecksum(TCPIP_IP_PROTO_UDP,
-                                       (sock->LocalAddr != 0UL)
-                                           ? sock->LocalAddr : TcpIp_LocalIp,
-                                       pDestAddr->addr,
-                                       TcpIp_TransportBuffer, total);
-    if (checksum == 0U) {
-        checksum = 0xFFFFU;
+    if (sock->Domain == TCPIP_AF_INET6) {
+        const uint8 *src6 = (TcpIp_IsZero6(sock->LocalAddr6) == FALSE)
+                                ? sock->LocalAddr6 : TcpIp_LocalIpv6;
+
+        checksum = TcpIp_TransportChecksum6(TCPIP_IP_PROTO_UDP, src6,
+                                            pDestAddr->addr6,
+                                            TcpIp_TransportBuffer, total);
+        if (checksum == 0U) {
+            checksum = 0xFFFFU;
+        }
+        TcpIp_WriteBe16(&TcpIp_TransportBuffer[6], checksum);
+        ret = TcpIp_IpTransmit6From(src6, pDestAddr->addr6,
+                                    TCPIP_IP_PROTO_UDP,
+                                    TcpIp_TransportBuffer, total);
+    } else {
+        checksum = TcpIp_TransportChecksum(
+            TCPIP_IP_PROTO_UDP,
+            (sock->LocalAddr != 0UL) ? sock->LocalAddr : TcpIp_LocalIp,
+            pDestAddr->addr, TcpIp_TransportBuffer, total);
+        if (checksum == 0U) {
+            checksum = 0xFFFFU;
+        }
+        TcpIp_WriteBe16(&TcpIp_TransportBuffer[6], checksum);
+        ret = TcpIp_IpTransmit(pDestAddr->addr, TCPIP_IP_PROTO_UDP,
+                               TcpIp_TransportBuffer, total);
     }
-    TcpIp_WriteBe16(&TcpIp_TransportBuffer[6], checksum);
-    ret = TcpIp_IpTransmit(pDestAddr->addr, TCPIP_IP_PROTO_UDP,
-                           TcpIp_TransportBuffer, total);
     if (ret == E_OK) {
         ++TcpIp_Statistics.UdpTx;
     }
@@ -1786,7 +2514,16 @@ Std_ReturnType TcpIp_Connect(TcpIp_SockIdType sockId,
         sock->LocalPort = (uint16)(49152U + (uint16)sockId);
         sock->LocalAddr = TcpIp_LocalIp;
     }
-    sock->RemoteAddr = pServerAddr->addr;
+    if (sock->Domain == TCPIP_AF_INET6) {
+        if (TcpIp_IsZero6(sock->LocalAddr6) != FALSE) {
+            memcpy(sock->LocalAddr6, TcpIp_LocalIpv6, 16U);
+        }
+        memcpy(sock->RemoteAddr6, pServerAddr->addr6, 16U);
+        sock->LocalAddr = 0UL;
+        sock->RemoteAddr = 0UL;
+    } else {
+        sock->RemoteAddr = pServerAddr->addr;
+    }
     sock->RemotePort = pServerAddr->port;
     sock->SndUna = 0x10000000UL + ((uint32)sockId << 16U) +
                    (TcpIp_Tick & 0xFFFFUL);
@@ -1807,6 +2544,11 @@ Std_ReturnType TcpIp_Connect(TcpIp_SockIdType sockId,
 
 Std_ReturnType TcpIp_TcpListen(TcpIp_SockIdType sockId)
 {
+    return TcpIp_TcpListenEx(sockId, (uint8)BSW_CFG_TCPIP_MAX_BACKLOG);
+}
+
+Std_ReturnType TcpIp_TcpListenEx(TcpIp_SockIdType sockId, uint8 backlog)
+{
     TcpIp_SocketType *sock;
 
     if ((TcpIp_Initialized == FALSE) ||
@@ -1820,7 +2562,77 @@ Std_ReturnType TcpIp_TcpListen(TcpIp_SockIdType sockId)
         (sock->State != TCPIP_SOCKET_STATE_BOUND)) {
         return E_NOT_OK;
     }
+    if ((backlog == 0U) || (backlog > (uint8)BSW_CFG_TCPIP_MAX_BACKLOG)) {
+        backlog = (uint8)BSW_CFG_TCPIP_MAX_BACKLOG;
+    }
+    sock->Backlog = backlog;
+    sock->Listening = TRUE;
+    sock->AcceptHead = 0U;
+    sock->AcceptTail = 0U;
+    sock->AcceptCount = 0U;
     sock->State = TCPIP_SOCKET_STATE_LISTEN;
+    return E_OK;
+}
+
+Std_ReturnType TcpIp_TcpAccept(TcpIp_SockIdType listenSockId,
+                               TcpIp_SockIdType *clientSockId,
+                               TcpIp_SockAddrType *pRemoteAddr)
+{
+    TcpIp_SocketType *listener;
+    TcpIp_SocketType *client;
+    uint8 childId;
+
+    if ((TcpIp_Initialized == FALSE) ||
+        (listenSockId >= (uint16)TCPIP_NUM_SOCKETS) ||
+        (clientSockId == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_RECEIVE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    listener = &TcpIp_Sockets[listenSockId];
+    if ((listener->Used == FALSE) || (listener->Legacy == TRUE) ||
+        (listener->Type != TCPIP_SOCK_TCP) ||
+        (listener->Listening == FALSE)) {
+        return E_NOT_OK;
+    }
+    if (listener->AcceptCount == 0U) {
+        return E_NOT_OK;
+    }
+    while (listener->AcceptCount > 0U) {
+        childId = listener->AcceptQueue[listener->AcceptTail];
+        listener->AcceptTail =
+            (uint8)((listener->AcceptTail + 1U) %
+                    (uint8)BSW_CFG_TCPIP_MAX_BACKLOG);
+        --listener->AcceptCount;
+        client = &TcpIp_Sockets[childId];
+        if ((client->Used != FALSE) &&
+            (client->State == TCPIP_SOCKET_STATE_ESTABLISHED)) {
+            *clientSockId = (TcpIp_SockIdType)childId;
+            if (pRemoteAddr != NULL_PTR) {
+                pRemoteAddr->addr = client->RemoteAddr;
+                pRemoteAddr->port = client->RemotePort;
+                if (client->Domain == TCPIP_AF_INET6) {
+                    memcpy(pRemoteAddr->addr6, client->RemoteAddr6, 16U);
+                } else {
+                    memset(pRemoteAddr->addr6, 0,
+                           sizeof(pRemoteAddr->addr6));
+                }
+            }
+            return E_OK;
+        }
+    }
+    return E_NOT_OK;
+}
+
+Std_ReturnType TcpIp_GetPendingConnections(TcpIp_SockIdType listenSockId,
+                                           uint8 *count)
+{
+    if ((TcpIp_Initialized == FALSE) ||
+        (listenSockId >= (uint16)TCPIP_NUM_SOCKETS) || (count == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *count = TcpIp_Sockets[listenSockId].AcceptCount;
     return E_OK;
 }
 
@@ -1838,6 +2650,7 @@ Std_ReturnType TcpIp_TcpClose(TcpIp_SockIdType sockId)
         (sock->Type != TCPIP_SOCK_TCP)) {
         return E_NOT_OK;
     }
+    sock->Listening = FALSE;
     if (sock->State == TCPIP_SOCKET_STATE_ESTABLISHED) {
         if ((sock->TxCount > 0U) || (sock->TcpInFlight == TRUE)) {
             sock->ClosePending = TRUE;
@@ -1927,6 +2740,54 @@ Std_ReturnType TcpIp_GetLocalIpConfig(uint32 *localIp, uint32 *netmask,
     return E_OK;
 }
 
+Std_ReturnType TcpIp_SetLocalIpv6Config(const uint8 *localIp6, uint8 prefixLen)
+{
+    if ((localIp6 == NULL_PTR) || (prefixLen > 128U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (TcpIp_IsZero6(localIp6) != FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    memcpy(TcpIp_LocalIpv6, localIp6, 16U);
+    TcpIp_Ipv6Prefix = prefixLen;
+    return E_OK;
+}
+
+Std_ReturnType TcpIp_GetLocalIpv6Config(uint8 *localIp6, uint8 *prefixLen)
+{
+    if ((localIp6 == NULL_PTR) || (prefixLen == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    memcpy(localIp6, TcpIp_LocalIpv6, 16U);
+    *prefixLen = TcpIp_Ipv6Prefix;
+    return E_OK;
+}
+
+Std_ReturnType TcpIp_AddStaticNdpEntry(const uint8 *ip6, const uint8 *macAddr)
+{
+    if ((ip6 == NULL_PTR) || (macAddr == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_TCPIP, BSW_API_SET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (TcpIp_IsZero6(ip6) != FALSE) {
+        return E_NOT_OK;
+    }
+    TcpIp_UpdateNdpEntry(ip6, macAddr, TRUE);
+    return E_OK;
+}
+
+boolean TcpIp_IsInitialized(void)
+{
+    return TcpIp_Initialized;
+}
+
 Std_ReturnType TcpIp_GetStatistics(TcpIp_StatisticsType *stats)
 {
     if (stats == NULL_PTR) {
@@ -1951,6 +2812,12 @@ Std_ReturnType TcpIp_ResetStatistics(void)
     TcpIp_Statistics.TcpRx = 0UL;
     TcpIp_Statistics.TcpRetrans = 0UL;
     TcpIp_Statistics.IcmpEcho = 0UL;
+    TcpIp_Statistics.TcpAccepted = 0UL;
+    TcpIp_Statistics.TcpRejected = 0UL;
+    TcpIp_Statistics.Ipv6Rx = 0UL;
+    TcpIp_Statistics.NdpSent = 0UL;
+    TcpIp_Statistics.NdpReceived = 0UL;
+    TcpIp_Statistics.Icmpv6Echo = 0UL;
     return E_OK;
 }
 

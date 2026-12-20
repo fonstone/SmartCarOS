@@ -30,6 +30,15 @@ typedef uint8 PduR_DestType;
 #define PDUR_DEST_SOAD          ((PduR_DestType)8U)
 #define PDUR_DEST_SECOC         ((PduR_DestType)9U)
 
+/** @brief 路由源所有者（用于 TX 确认按源分发）。 */
+typedef uint8 PduR_OwnerType;
+#define PDUR_OWNER_COM          ((PduR_OwnerType)0U)
+#define PDUR_OWNER_DCM          ((PduR_OwnerType)1U)
+#define PDUR_OWNER_CANNM        ((PduR_OwnerType)2U)
+#define PDUR_OWNER_UDPNM        ((PduR_OwnerType)3U)
+#define PDUR_OWNER_J1939DCM     ((PduR_OwnerType)4U)
+#define PDUR_OWNER_NONE         ((PduR_OwnerType)0xFFU)
+
 /** @brief 单源最多路由目标数。 */
 #define PDUR_MAX_DEST_PER_SRC   ((uint8)4U)
 
@@ -122,6 +131,13 @@ void PduR_SoAdTpTxConfirmation(PduIdType id, NotifResultType result);
 
 /** @brief 使能/关闭某源 PDU 的路由。 */
 Std_ReturnType PduR_EnableRouting(PduIdType srcPdu, boolean enable);
+
+/** @brief 设置某源 PDU 的 TX 确认所有者（默认已按静态路由配置）。 */
+Std_ReturnType PduR_SetSourceOwner(PduIdType srcPdu, PduR_OwnerType owner,
+                                   PduIdType ownerPduId);
+/** @brief 读取某源 PDU 的 TX 确认所有者。 */
+Std_ReturnType PduR_GetSourceOwner(PduIdType srcPdu, PduR_OwnerType *owner,
+                                   PduIdType *ownerPduId);
 
 /** @brief 读取路由配置（源 PDU 索引）。 */
 Std_ReturnType PduR_GetSourceRoute(PduIdType srcPdu,

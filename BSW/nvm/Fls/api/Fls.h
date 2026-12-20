@@ -20,8 +20,8 @@
 extern "C" {
 #endif
 
-/** @brief 单个扇区大小（字节）。 */
-#define FLS_SECTOR_SIZE         ((uint32)4096U)
+/** @brief 单个扇区大小（字节，支持配置覆盖）。 */
+#define FLS_SECTOR_SIZE         ((uint32)BSW_CFG_FLS_SECTOR_SIZE)
 /** @brief 扇区数量。 */
 #define FLS_SECTOR_COUNT        ((uint32)2U)
 /** @brief 模拟 Flash 总容量（字节）。 */
@@ -44,6 +44,17 @@ extern "C" {
 #define FLS_JOB_FAILED          ((uint8)2U)
 /** @brief 作业被取消。 */
 #define FLS_JOB_CANCELED        ((uint8)3U)
+
+/** @brief Flash 驱动健康与访问统计。 */
+typedef struct Fls_StatisticsType_tag {
+    uint32 ReadJobs;
+    uint32 WriteJobs;
+    uint32 EraseJobs;
+    uint32 FailedJobs;
+    uint32 EccErrors;
+    uint32 BusyRejects;
+    uint32 PowerLossEvents;
+} Fls_StatisticsType;
 
 /**
  * @brief  初始化 Flash 驱动。
@@ -99,6 +110,18 @@ uint8 Fls_GetJobResult(void);
 void Fls_MainFunction(void);
 
 /**
+ * @brief  读取驱动统计。
+ * @param  Stats 输出统计。
+ * @return E_OK 表示读取成功。
+ */
+Std_ReturnType Fls_GetStatistics(Fls_StatisticsType *Stats);
+
+/**
+ * @brief  清零驱动统计。
+ */
+void Fls_ResetStatistics(void);
+
+/**
  * @brief  读取版本信息。
  * @param  VersionInfo 输出缓冲区。
  */
@@ -121,6 +144,21 @@ Std_ReturnType Fls_Hal_Read(uint32 Address, uint8 *Data, uint32 Length);
  * @return E_OK 表示成功。
  */
 Std_ReturnType Fls_Hal_Write(uint32 Address, const uint8 *Data, uint32 Length);
+
+/** @brief 目标 HAL 介质信息与健康状态（弱符号可覆盖）。 */
+typedef struct Fls_HalInfoType_tag {
+    uint32 SectorSize;
+    uint32 SectorCount;
+    uint8  EccSupported;
+    uint8  PowerLossSafe;
+    uint32 EccErrorCount;
+} Fls_HalInfoType;
+
+/**
+ * @brief  弱 HAL 钩子：查询目标 Flash 介质信息。
+ * @return E_OK 表示查询成功。
+ */
+Std_ReturnType Fls_Hal_GetInfo(Fls_HalInfoType *Info);
 
 /**
  * @brief  弱 HAL 钩子：擦除存储介质。

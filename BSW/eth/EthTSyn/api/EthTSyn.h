@@ -26,10 +26,14 @@ extern "C" {
 #define ETHTSYN_SYNC_PDU_ID         ((PduIdType)0U)
 /** @brief 以太网帧头长度。 */
 #define ETHTSYN_HEADER_LENGTH       ((uint16)14U)
-/** @brief 同步报文长度。 */
+/** @brief 同步报文长度（兼容旧格式）。 */
 #define ETHTSYN_SYNC_LENGTH         ((uint16)20U)
+/** @brief 完整 gPTP 扩展报文长度（含 BMCA 数据集与双时间戳）。 */
+#define ETHTSYN_GPTP_LENGTH         ((uint16)56U)
 /** @brief 作为主时钟时的同步发送周期（主函数周期数）。 */
 #define ETHTSYN_SYNC_INTERVAL       ((uint16)100U)
+/** @brief Pdelay 测量周期（主函数周期数）。 */
+#define ETHTSYN_PDELAY_INTERVAL     ((uint16)50U)
 /** @brief 同步超时（主函数周期数）。 */
 #define ETHTSYN_TIMEOUT_CYCLES      ((uint16)300U)
 
@@ -50,6 +54,11 @@ typedef struct EthTSyn_StatisticsType_tag {
     uint32 RxDropped;
     uint32 TxFrames;
     uint32 SyncTimeouts;
+    uint32 PdelayReqSent;
+    uint32 PdelayRespSent;
+    uint32 PdelayMeasured;
+    uint32 BmcaSwitches;
+    uint32 DriftUpdates;
 } EthTSyn_StatisticsType;
 
 /**
@@ -102,6 +111,27 @@ Std_ReturnType EthTSyn_SetRole(EthTSyn_RoleType role);
  * @brief  读取 gPTP 角色。
  */
 Std_ReturnType EthTSyn_GetRole(EthTSyn_RoleType *role);
+
+/**
+ * @brief  设置/读取本地 gPTP 优先级（BMCA 使用）。
+ */
+Std_ReturnType EthTSyn_SetPriority(uint8 Priority1, uint8 Priority2);
+Std_ReturnType EthTSyn_GetPriority(uint8 *Priority1, uint8 *Priority2);
+/** @brief 设置/读取本地 8 字节 clockIdentity。 */
+Std_ReturnType EthTSyn_SetClockIdentity(const uint8 *ClockId);
+Std_ReturnType EthTSyn_GetClockIdentity(uint8 *ClockId);
+/** @brief 基于远端数据集执行 BMCA，并返回/更新当前角色。 */
+Std_ReturnType EthTSyn_RunBmca(const uint8 *RemoteClockId,
+                               uint8 RemotePriority1, uint8 RemotePriority2,
+                               EthTSyn_RoleType *NewRole);
+/**
+ * @brief  主动发起一次 Pdelay 测量（发送 PDelay_Req）。
+ */
+Std_ReturnType EthTSyn_SendPdelayReq(void);
+/** @brief 读取最近一次对端链路延迟（纳秒，可为负）。 */
+Std_ReturnType EthTSyn_GetPeerDelay(sint32 *DelayNs);
+/** @brief 读取当前漂移伺服修正量（纳秒/秒，可为负）。 */
+Std_ReturnType EthTSyn_GetDriftCorrection(sint32 *CorrectionNsPerSec);
 
 /**
  * @brief  读取统计信息。

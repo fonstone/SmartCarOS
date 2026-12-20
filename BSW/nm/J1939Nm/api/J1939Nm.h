@@ -33,6 +33,11 @@ extern "C" {
 #define J1939NM_PGN_ADDRESS_CLAIMED ((uint32)0x00EE00UL)
 #define J1939NM_PGN_REQUEST_ADDRESS ((uint32)0x00EA00UL)
 #define J1939NM_PGN_COMMAND_SLEEP   ((uint32)0x00ED00UL)
+#define J1939NM_PGN_NM              ((uint32)0x00EF00UL)
+
+/** @brief 线格式：0=项目紧凑 8 字节帧（默认兼容），1=标准 29-bit CAN ID/64-bit NAME。 */
+#define J1939NM_WIRE_COMPACT        ((uint8)0U)
+#define J1939NM_WIRE_STANDARD       ((uint8)1U)
 
 /** @brief 报文类型：NM 报文/地址声明/无法声明/请求地址/命令休眠。 */
 #define J1939NM_MSG_NM              ((uint8)0x01U)
@@ -85,9 +90,24 @@ boolean J1939Nm_IsNodeOnline(uint8 channel, uint8 address);
 Std_ReturnType J1939Nm_GetStatistics(J1939Nm_StatisticsType *stats);
 void J1939Nm_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
+/** @brief 设置/读取线格式模式（标准模式保留紧凑模式默认兼容）。 */
+Std_ReturnType J1939Nm_SetWireMode(uint8 Mode);
+Std_ReturnType J1939Nm_GetWireMode(uint8 *Mode);
+/** @brief 标准 J1939 29-bit CAN ID 组帧与解析辅助。 */
+Std_ReturnType J1939Nm_BuildCanId(uint8 Priority, uint32 Pgn, uint8 SrcAddr,
+                                  uint8 DstAddr, uint32 *CanId);
+Std_ReturnType J1939Nm_ParseCanId(uint32 CanId, uint32 *Pgn, uint8 *Priority,
+                                  uint8 *SrcAddr, uint8 *DstAddr);
+/** @brief 标准线格式接收入口（由 CanIf/目标 HAL 提供 CanId 与数据）。 */
+void J1939Nm_RxStandardFrame(uint8 Channel, uint32 CanId, const uint8 *Data,
+                             uint8 Length);
+
 /** @brief 目标板 HAL：发送 J1939 NM 帧（弱符号，默认成功）。 */
 Std_ReturnType J1939Nm_Hal_Transmit(uint8 channel, const uint8 *data,
                                     uint16 length);
+/** @brief 目标板 HAL：发送标准 29-bit CAN ID 帧（弱符号，默认成功）。 */
+Std_ReturnType J1939Nm_Hal_TransmitFrame(uint8 channel, uint32 canId,
+                                         const uint8 *data, uint8 length);
 
 #ifdef __cplusplus
 }

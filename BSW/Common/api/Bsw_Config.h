@@ -98,6 +98,7 @@
 #define BSW_MODULE_ID_J1939RM           ((uint16)104U)
 #define BSW_MODULE_ID_SOMEIPNM          ((uint16)105U)
 #define BSW_MODULE_ID_PNC               ((uint16)106U)
+#define BSW_MODULE_ID_BSWVIN            ((uint16)107U)
 
 /*==============================================================================
  * 规模配置（可按 ECU 裁剪）
@@ -118,12 +119,22 @@
 #define BSW_CFG_SOAD_MAX_SOCKET         16U
 #define BSW_CFG_TCPIP_MAX_SOCKET        16U
 #define BSW_CFG_DOIP_MAX_CONNECTION     4U
+#define BSW_CFG_DOIP_MAX_FRAME          1200U
 #define BSW_CFG_NVM_MAX_BLOCK           32U
 #define BSW_CFG_NVM_JOB_QUEUE_SIZE      24U
 #define BSW_CFG_FEE_MAX_BLOCK           32U
 #define BSW_CFG_EA_MAX_BLOCK            16U
 #define BSW_CFG_DEM_MAX_EVENT           64U
 #define BSW_CFG_DEM_MAX_DTC             64U
+#define BSW_CFG_TCPIP_MAX_CONNECTIONS   4U
+#define BSW_CFG_TCPIP_MAX_BACKLOG       4U
+#define BSW_CFG_DLT_TEXT_MAX            64U
+#define BSW_CFG_FLS_SECTOR_SIZE         4096U
+#define BSW_CFG_FEE_BANK_SIZE           4096U
+#define BSW_CFG_FEE_BLOCK_DATA_LENGTH   16U
+#define BSW_CFG_EA_BLOCK_DATA_LENGTH    16U
+#define BSW_CFG_EA_INSTANCE_COUNT       2U
+#define BSW_CFG_EEP_TOTAL_SIZE          2048U
 #define BSW_CFG_DCM_MAX_SESSION         4U
 #define BSW_CFG_SECOC_MAX_PDU           16U
 #define BSW_CFG_CSM_MAX_JOB             16U
@@ -151,7 +162,16 @@
 #define BSW_CFG_DOIP_TLS_ENABLE         STD_OFF
 #endif
 #ifndef BSW_CFG_TCPIP_IPV6_ENABLE
-#define BSW_CFG_TCPIP_IPV6_ENABLE       STD_OFF
+#define BSW_CFG_TCPIP_IPV6_ENABLE       STD_ON
+#endif
+#ifndef BSW_CFG_DLT_STANDARD_HEADER
+#define BSW_CFG_DLT_STANDARD_HEADER     STD_OFF
+#endif
+#ifndef BSW_CFG_VBL_SIGNATURE_REQUIRED
+#define BSW_CFG_VBL_SIGNATURE_REQUIRED  STD_OFF
+#endif
+#ifndef BSW_CFG_DOIP_TLS_TEST_PSK
+#define BSW_CFG_DOIP_TLS_TEST_PSK       STD_ON
 #endif
 
 /*==============================================================================

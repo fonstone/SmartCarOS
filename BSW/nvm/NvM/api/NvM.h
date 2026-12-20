@@ -52,6 +52,15 @@ extern "C" {
 /** @brief 最大重试次数。 */
 #define NVM_CFG_RETRY_LIMIT         100U
 
+/** @brief 多块数据集配置：块 25 为 12 字节提交头，块 26..31 为 6 个 12 字节数据块。 */
+#define NVM_CFG_DATASET_COUNT        ((uint8)1U)
+#define NVM_CFG_DATASET_HEADER_BLOCK ((uint16)25U)
+#define NVM_CFG_DATASET_DATA_BASE    ((uint16)26U)
+#define NVM_CFG_DATASET_DATA_BLOCKS  ((uint8)6U)
+#define NVM_CFG_DATASET_MAX_LENGTH   ((uint16)(NVM_CFG_DATASET_DATA_BLOCKS * NVM_CFG_MAX_BLOCK_LENGTH))
+#define NVM_CFG_DATASET_MAGIC        ((uint32)0x44533131UL) /* 'DS11' */
+#define NVM_CFG_MAX_SET_BLOCKS       ((uint8)20U)
+
 #if ((NVM_CFG_MAX_BLOCK_LENGTH + 4U) > NVM_CFG_IMAGE_LENGTH)
 #error "NvM: NV image length must cover block data plus CRC32"
 #endif
@@ -78,10 +87,66 @@ typedef struct NvM_BlockDescriptorType_tag {
     NvM_BlockCallbackType SingleBlockCallback; /**< 完成回调，可为 NULL。 */
 } NvM_BlockDescriptorType;
 
+/** @brief 数据集描述符。 */
+typedef struct NvM_DatasetDescriptorType_tag {
+    uint16 DatasetId;
+    uint16 HeaderBlockId;
+    uint16 DataBlockIds[NVM_CFG_DATASET_DATA_BLOCKS];
+    uint8  DataBlockCount;
+    uint16 MaxLength;
+} NvM_DatasetDescriptorType;
+
+/** @brief 顺序写入块集合项（用于多块原子提交，最后一块为提交块）。 */
+typedef struct NvM_WriteSetEntryType_tag {
+    uint16 BlockId;
+    const void *SrcPtr;
+} NvM_WriteSetEntryType;
+
+/** @brief NvM 运行统计。 */
+typedef struct NvM_StatisticsType_tag {
+    uint32 ReadRequests;
+    uint32 WriteRequests;
+    uint32 ReadCompleted;
+    uint32 WriteCompleted;
+    uint32 ReadFailures;
+    uint32 WriteFailures;
+    uint32 QueueRejects;
+    uint32 QueueHighWater;
+    uint32 Retries;
+    uint32 VerifyFailures;
+    uint32 BlockSetCommits;
+    uint32 DatasetWrites;
+    uint32 DatasetReads;
+} NvM_StatisticsType;
+
+/** @brief NvM 队列水位。 */
+typedef struct NvM_QueueInfoType_tag {
+    uint16 StandardDepth;
+    uint16 ImmediateDepth;
+    uint16 StandardCount;
+    uint16 ImmediateCount;
+    uint16 HighWater;
+    boolean BlockSetActive;
+} NvM_QueueInfoType;
+
+/** @brief 单块运行状态查询结果。 */
+typedef struct NvM_BlockStatusType_tag {
+    uint8   RequestResult;
+    uint16  BlockLength;
+    boolean Pending;
+    boolean RamChanged;
+    boolean WrittenOnce;
+    boolean ShadowValid;
+} NvM_BlockStatusType;
+
 /** @brief 默认块配置表。 */
 extern const NvM_BlockDescriptorType NvM_BlockConfig[];
 /** @brief 默认块配置数量。 */
 extern const uint16 NvM_BlockConfigCount;
+/** @brief 默认数据集配置表。 */
+extern const NvM_DatasetDescriptorType NvM_DatasetConfig[];
+/** @brief 默认数据集配置数量。 */
+extern const uint16 NvM_DatasetConfigCount;
 
 /**
  * @brief  初始化 NvM（同时初始化 MemIf 及底层 Fee/Ea）。
@@ -151,6 +216,48 @@ Std_ReturnType NvM_GetErrorStatus(uint16 BlockId, uint8 *RequestResultPtr);
  * @return E_OK 表示设置成功。
  */
 Std_ReturnType NvM_SetRamBlockStatus(uint16 BlockId, boolean BlockChanged);
+
+/**
+ * @brief  同步缓存读：Cache 有效时直接返回，否则同步访问 MemIf 校验后回填。
+ * @param  BlockId 块标识。
+ * @param  DstPtr  目标缓冲区（长度按块配置）。
+ * @return E_OK 表示读取且 CRC 校验成功。
+ */
+Std_ReturnType NvM_ReadBlockCached(uint16 BlockId, void *DstPtr);
+
+/**
+ * @brief  顺序写入一组块（按数组顺序执行，任一失败即停止后续块）。
+ *         用于多块持久化：先写数据/事件块，最后写提交块。
+ * @param  Entries 块列表。
+ * @param  Count   数量（1..NVM_CFG_MAX_SET_BLOCKS）。
+ * @param  Tag     0=普通块集，1=数据集写。
+ * @return E_OK 表示已启动。
+ */
+Std_ReturnType NvM_WriteBlockSet(const NvM_WriteSetEntryType *Entries,
+                                 uint8 Count, uint8 Tag);
+/** @brief 查询最近一次块集合写入状态（NVM_REQ_*）。 */
+Std_ReturnType NvM_GetBlockSetStatus(uint8 *ResultPtr);
+
+/**
+ * @brief  写入数据集（异步；先写数据块，最后写提交头块）。
+ */
+Std_ReturnType NvM_WriteDataset(uint16 DatasetId, const void *Data,
+                                uint16 Length);
+/** @brief 读取数据集（同步校验提交头、代次与 CRC）。 */
+Std_ReturnType NvM_ReadDataset(uint16 DatasetId, void *Data,
+                               uint16 Capacity, uint16 *LengthPtr);
+/** @brief 查询数据集最近一次写状态。 */
+Std_ReturnType NvM_GetDatasetStatus(uint16 DatasetId, uint8 *ResultPtr);
+
+/** @brief 查询单块运行状态。 */
+Std_ReturnType NvM_GetBlockStatus(uint16 BlockId,
+                                  NvM_BlockStatusType *Status);
+/** @brief 查询队列水位与块集合状态。 */
+Std_ReturnType NvM_GetQueueInfo(NvM_QueueInfoType *Info);
+/** @brief 读取统计。 */
+Std_ReturnType NvM_GetStatistics(NvM_StatisticsType *Stats);
+/** @brief 清零统计（不清队列水位上限）。 */
+void NvM_ResetStatistics(void);
 
 /**
  * @brief  读取版本信息。

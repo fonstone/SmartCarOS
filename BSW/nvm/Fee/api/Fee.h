@@ -24,10 +24,31 @@ extern "C" {
 
 /** @brief bank 数量。 */
 #define FEE_BANK_COUNT          ((uint8)2U)
-/** @brief 单个 bank 大小（字节）。 */
-#define FEE_BANK_SIZE           ((uint32)4096U)
-/** @brief 每块数据长度（字节，含 NvM CRC 映像空间）。 */
-#define FEE_CFG_BLOCK_DATA_LENGTH   16U
+/** @brief 单个 bank 大小（字节，支持配置覆盖）。 */
+#define FEE_BANK_SIZE           ((uint32)BSW_CFG_FEE_BANK_SIZE)
+/** @brief 每块数据长度（字节，含 NvM CRC 映像空间，可配置）。 */
+#define FEE_CFG_BLOCK_DATA_LENGTH   ((uint16)BSW_CFG_FEE_BLOCK_DATA_LENGTH)
+
+/** @brief Fee 健康与磨损统计。 */
+typedef struct Fee_StatisticsType_tag {
+    uint32 ReadCount;
+    uint32 WriteCount;
+    uint32 EraseCount;
+    uint32 GcCount;
+    uint32 MigrationFailures;
+    uint32 CrcErrors;
+    uint32 InvalidRecords;
+    uint32 BankSwitches;
+    uint32 BankEraseCount[FEE_BANK_COUNT];
+} Fee_StatisticsType;
+
+/** @brief Fee 容量与几何信息。 */
+typedef struct Fee_CapacityType_tag {
+    uint16 MaxBlocks;
+    uint16 BlockDataLength;
+    uint32 BankSize;
+    uint8  BankCount;
+} Fee_CapacityType;
 /** @brief 记录头长度（字节）。 */
 #define FEE_RECORD_HEADER_SIZE      4U
 /** @brief 记录尾长度（字节）。 */
@@ -89,6 +110,15 @@ uint8 Fee_GetJobResult(void);
  * @return 自本次初始化以来的迁移次数。
  */
 uint32 Fee_GetGCCount(void);
+
+/**
+ * @brief  读取 Fee 健康与磨损统计。
+ */
+Std_ReturnType Fee_GetStatistics(Fee_StatisticsType *stats);
+/** @brief 清零 Fee 统计（保留当前 bank 擦除计数清零）。 */
+void Fee_ResetStatistics(void);
+/** @brief 读取 Fee 容量与几何配置。 */
+Std_ReturnType Fee_GetCapacity(Fee_CapacityType *capacity);
 
 /**
  * @brief  Fee 主函数，推进当前作业。

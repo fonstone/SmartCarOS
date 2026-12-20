@@ -102,6 +102,15 @@ uint32 Dlt_GetLostCount(void);
 boolean Dlt_IsInitialized(void);
 
 /**
+ * @brief  配置标准 DLT 帧头（16 字节：DLT\x01 + 头类型 + 计数器 + 长度 + ECU ID + 时间戳）。
+ *         默认关闭，保持既有 6 字节兼容帧头。
+ */
+Std_ReturnType Dlt_SetStandardHeader(boolean Enable);
+Std_ReturnType Dlt_GetStandardHeader(boolean *Enabled);
+/** @brief 设置标准 DLT 帧头中的 4 字节 ECU ID（不足补空格）。 */
+Std_ReturnType Dlt_SetEcuId(const char *EcuId);
+
+/**
  * @brief  读取日志统计。
  */
 Std_ReturnType Dlt_GetStatistics(Dlt_StatisticsType *stats);

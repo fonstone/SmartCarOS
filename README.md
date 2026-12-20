@@ -85,15 +85,19 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 84 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| 语法扫描 | `tools/check_syntax.ps1`：82 文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：419 文件，0 违规 |
+| BSW 全量编译+链接 | 86 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：83 文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：422 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：98 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 57 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 70 项全通过（含 ASan/UBSan） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
 | 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
 | 诊断栈补全 | Dcm UDS 服务/定时/安全、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 |
+| 延后项通信 | 多连接 TcpIp/IPv6、DoIP TLS+TCP 流、SOME/IP TP、DDS RTPS、EthTSyn gPTP、PduR 所有者确认 |
+| 延后项 NM | 周期换算、通道映射、J1939 标准线格式、目标总线 HAL 清单 |
+| 延后项诊断 | 共享 VIN、安全锁、TX 确认、DM12 多帧、Dlt 格式/标准头、DET 细分 |
+| 延后项存储 | NvM 数据集/代次/统计/缓存读、Fee/Ea 健康统计、Vbl A/B 回滚签名续传、Fls/Eep HAL 信息 |
 
 ## 6. 已知缺口（诚实登记）
 
@@ -102,12 +106,11 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 - OS：Cortex-M 端口与 5 个 SoC 的平台适配已落地（`doc/porting-cortex-m.md`），
   仍需在目标交叉工具链/芯片上验证上下文切换汇编与寄存器定义。
 - 目标板 HAL：`*_Hal_*` 弱符号需按 SoC 实现（定时器、看门狗、MPU/PMP 区域、
-  核间 IPI）。
+  核间 IPI；通信/网络管理/存储 HAL 清单见 `doc/porting-bsw-hal.md`）。
 - 运行时：本机 Device Guard 限制执行未签名 exe；已通过 WSL/Linux 运行
   `tests/host` 全量用例与 ASan/UBSan 检查。
-- BSW：目标板仍有弱符号 HAL 待接入（CAN/LIN/Eth 收发器、PHY 链路、加密 TLS 等）；
-  IPv6 与 DoIP TLS 为编译期可裁剪项，默认关闭；DoIP TLS 当前为门控占位，未实现真实 TLS 握手。
-- BSW：TcpIp 每个监听套接字保留单活动连接；DDS 提供 QoS/实体与 RTPS 序列化骨架，
-  SOME/IP 暂无 TP 分片；量产需按项目进一步扩展。
+- BSW：目标板仍有弱符号 HAL 需接入实际收发器/PHY/存储介质；DoIP TLS 默认关闭，
+  可通过 `DoIP_TlsSetProfile` 加载静态证书/PSK 后启用；IPv6 双栈默认开启可编译裁剪。
 - BSW：网络管理通道数、周期与节点表为静态配置（见 `Bsw_Config.h` 与各模块头文件宏），
-  量产需按 ECU 调整；J1939/OSEK/LIN 发送需接入目标板弱 HAL 或总线接口实现。
+  量产需按 ECU 调整；J1939/OSEK/LIN 发送需接入目标板弱 HAL 或总线接口实现；J1939
+  默认保持项目紧凑帧，标准 29-bit CAN ID/64-bit NAME 需通过 `J1939Nm_SetWireMode` 显式启用。

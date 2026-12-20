@@ -55,10 +55,10 @@
 | I | 启动与关机 | 沿用现有 StartOS/ShutdownOS；多核 ShutdownAllCores |
 | J | 扩展与 DFX | 栈监控、时序保护 TP、ARTI/ORTI 事件跟踪、DFX 寄存器/栈转储 |
 | K | BSW 服务层 | 已完成（EcuM/BswM/StbM/Tm/IoHwAb/WdgM/Dfs/Det） |
-| L | BSW 通信栈 | 已完成（全栈编译链接；补齐多目标网关、VLAN、TcpIp、SoAd、SOME/IP-SD/Nm、DoIP、DDS、PNC、CanTp 流控、LinIf 调度表） |
-| M | BSW 网络管理 | 已完成（Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc；五态状态机、重复报文、节点监控、PNC 三态/网关映射、J1939 仲裁、OSEK 令牌环） |
-| N | BSW 诊断栈 | 已完成（Dcm/Dem/FiM/Dlt/J1939Dcm） |
-| O | BSW 存储栈 | 已完成（NvM/MemIf/Fee/Ea/Vbl/Fls/Eep） |
+| L | BSW 通信栈 | 已完成（多目标网关、VLAN、TcpIp 多连接/IPv6、SOME/IP-TP、DoIP 流+TLS、DDS RTPS、PduR 确认等） |
+| M | BSW 网络管理 | 已完成（Nm 系列五态/重复/节点监控/PNC 与网关、J1939 仲裁+标准线格式、OSEK 令牌环、通道映射、周期换算） |
+| N | BSW 诊断栈 | 已完成（Dcm/Dem/FiM/Dlt/J1939Dcm；共享 VIN、安全锁定、TX 确认、Dlt 格式/标准头、DM12 多帧、Dem 代次持久化） |
+| O | BSW 存储栈 | 已完成（NvM 数据集/块集提交/缓存读/统计、Fee/Ea 健康统计、Vbl A/B 签名回滚续传、Fls/Eep HAL 信息） |
 | P | BSW 安全与加密栈 | 已完成（CryIf/Csm/KeyM/SecOC/Fvm/IdsM/E2E/Crypto） |
 | Q | BSW 标定与监控（Xcp/Scm） | 已完成（Xcp/Scm） |
 | R | 全栈集成与验收 | 编译+链接+规范扫描通过；运行时受本机 Device Guard 限制 |
@@ -72,13 +72,14 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `tools/build_host.ps1` | 84 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| `tools/check_syntax.ps1` | 82 个 LIB/BSW 源文件，0 失败 |
-| `tools/check_standard.ps1` | 419 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
-| WSL 主机测试 | 57 项全通过（含 ASan/UBSan） |
+| `tools/build_host.ps1` | 86 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| `tools/check_syntax.ps1` | 83 个 LIB/BSW 源文件，0 失败 |
+| `tools/check_standard.ps1` | 422 个文件，0 违规（BOM/Tab/行宽/末尾换行/命名） |
+| WSL 主机测试 | 70 项全通过（含 ASan/UBSan） |
 | `tools/check_cortex_m_syntax.ps1` | 98 个 Cortex-M/ISA/SoC 文件，0 失败 |
 | 网络管理规范验收 | Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc 覆盖 M1/M2 状态机、PN/PNC 与网关转发 |
 | 诊断栈规范验收 | Dcm/Dem/FiM/Dlt/Det/J1939Dcm/DoIP 覆盖 N1/N2/N3 会话安全、DTC 生命周期、冻结帧、DoIP 透传与 J1939 DM 报文 |
+| 延后项验收 | `tests/host/test_deferred_items.c` 13 项专项用例覆盖 27 项延后能力（TCP 流/TLS/多连接/IPv6/TP/RTPS/gPTP/存储/Vbl 等） |
 | 全仓命名检索 | 历史监控命名 0 命中 |
 | OS 扩展语法检查 | spinlock/protection/ST/IOC/TP/ARTI/DFX/multicore/RPC 在配置桩下通过 |
 | 附录 A 实现与验证 | `doc/SmartCarOs-Appendix-A.md`；std/oo 新文件单核+多核配置桩语法检查 0 失败 |

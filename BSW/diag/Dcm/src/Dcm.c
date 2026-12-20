@@ -8,6 +8,7 @@
 #include "ComM.h"
 #include "Dem.h"
 #include "DoIP.h"
+#include "Bsw_Vin.h"
 #include "Det.h"
 
 /* Vbl 提供的 Flash 编程接口（由存储/引导模块实现）。 */
@@ -16,7 +17,7 @@ extern Std_ReturnType Vbl_MemoryMemDataWrite(uint32 address, const uint8 *data,
 extern Std_ReturnType Vbl_MemoryMemDataErase(uint32 address, uint32 length);
 
 #define DCM_MAX_REQUEST_LENGTH      ((uint16)1026U)
-#define DCM_MAX_RESPONSE_LENGTH     ((uint16)260U)
+#define DCM_MAX_RESPONSE_LENGTH     ((uint16)1024U)
 #define DCM_MAX_TRANSFER_SIZE       ((uint16)1024U)
 #define DCM_NUM_DIDS                ((uint8)4U)
 #define DCM_DID_MAX_DATA            ((uint8)17U)
@@ -87,6 +88,14 @@ static boolean Dcm_ResetRequested;
 static uint32  Dcm_IoControlValue;
 static boolean Dcm_ComMRequested;
 static boolean Dcm_Initialized;
+/* 安全访问失败计数/延时/锁定（按安全等级 1..3 索引）。 */
+static uint8   Dcm_SecFailedAttempts[4];
+static uint32  Dcm_SecDelayRemainingMs[4];
+static uint32  Dcm_SecLockRemainingMs[4];
+static uint8   Dcm_SecMaxAttempts;
+static uint32  Dcm_SecDelayMs;
+static uint32  Dcm_SecLockMs;
+static boolean Dcm_SecResetOnSession;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -107,6 +116,7 @@ static void Dcm_SendNegative(uint8 sid, uint8 nrc);
 static boolean Dcm_SuppressPositive(uint8 subfunction);
 static void Dcm_ResetDownload(void);
 static void Dcm_UpdateComMForSession(boolean nonDefault);
+static void Dcm_ResetAllSecurityAttempts(void);
 static void Dcm_ResetState(void);
 static void Dcm_HandleSessionControl(const uint8 *data, uint16 length);
 static void Dcm_HandleEcuReset(const uint8 *data, uint16 length);
@@ -321,6 +331,9 @@ static void Dcm_ResetState(void)
     Dcm_Seed = 0UL;
     Dcm_S3Timer = 0U;
     Dcm_Dids[0].data[0] = DCM_DEFAULT_SESSION;
+    if (Dcm_SecResetOnSession != FALSE) {
+        Dcm_ResetAllSecurityAttempts();
+    }
     Dcm_ResetDownload();
 }
 
@@ -544,6 +557,9 @@ static void Dcm_HandleReadDataByIdentifier(const uint8 *data, uint16 length)
                          DCM_NRC_REQUEST_OUT_OF_RANGE);
         return;
     }
+    if (did == DCM_DID_VIN) {
+        (void)BswVin_Get(entry->data);
+    }
 
     Dcm_TxBuffer[0] = (uint8)(DCM_SID_READ_DATA_BY_IDENTIFIER + 0x40U);
     Dcm_TxBuffer[1] = data[1];
@@ -555,13 +571,50 @@ static void Dcm_HandleReadDataByIdentifier(const uint8 *data, uint16 length)
                       DCM_SID_READ_DATA_BY_IDENTIFIER);
 }
 
+static void Dcm_ResetAllSecurityAttempts(void)
+{
+    uint8 i;
+
+    for (i = 0U; i < 4U; ++i) {
+        Dcm_SecFailedAttempts[i] = 0U;
+        Dcm_SecDelayRemainingMs[i] = 0UL;
+        Dcm_SecLockRemainingMs[i] = 0UL;
+    }
+}
+
+static void Dcm_AdvanceSecurityTimers(void)
+{
+    uint32 period = (uint32)BSW_CFG_MAIN_FUNCTION_PERIOD_MS;
+    uint8 i;
+
+    for (i = 1U; i < 4U; ++i) {
+        if (Dcm_SecDelayRemainingMs[i] > 0UL) {
+            if (Dcm_SecDelayRemainingMs[i] > period) {
+                Dcm_SecDelayRemainingMs[i] -= period;
+            } else {
+                Dcm_SecDelayRemainingMs[i] = 0UL;
+            }
+        } else if (Dcm_SecLockRemainingMs[i] > 0UL) {
+            if (Dcm_SecLockRemainingMs[i] > period) {
+                Dcm_SecLockRemainingMs[i] -= period;
+            } else {
+                Dcm_SecLockRemainingMs[i] = 0UL;
+                Dcm_SecFailedAttempts[i] = 0U;
+            }
+        } else {
+            /* 无活动定时器。 */
+        }
+    }
+}
+
 /**
- * @brief  0x27 SecurityAccess（种子/密钥）。
+ * @brief  0x27 SecurityAccess（种子/密钥，含失败计数/延时/锁定）。
  */
 static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
 {
     uint8 subfunction;
     uint8 level;
+    boolean seedRequest;
     uint32 key;
     uint32 expected;
 
@@ -572,9 +625,9 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
     }
 
     subfunction = data[1];
-
     if ((subfunction == 0x01U) || (subfunction == 0x03U) ||
         (subfunction == 0x05U)) {
+        seedRequest = TRUE;
         if (subfunction == 0x01U) {
             level = DCM_SECURITY_LEVEL_1;
         } else if (subfunction == 0x03U) {
@@ -582,6 +635,34 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
         } else {
             level = DCM_SECURITY_LEVEL_3;
         }
+    } else if ((subfunction == 0x02U) || (subfunction == 0x04U) ||
+               (subfunction == 0x06U)) {
+        seedRequest = FALSE;
+        if (subfunction == 0x02U) {
+            level = DCM_SECURITY_LEVEL_1;
+        } else if (subfunction == 0x04U) {
+            level = DCM_SECURITY_LEVEL_2;
+        } else {
+            level = DCM_SECURITY_LEVEL_3;
+        }
+    } else {
+        Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                         DCM_NRC_SUBFUNCTION_NOT_SUPPORTED);
+        return;
+    }
+
+    if (Dcm_SecDelayRemainingMs[level] > 0UL) {
+        Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                         DCM_NRC_REQUIRED_TIME_DELAY_NOT_EXPIRED);
+        return;
+    }
+    if (Dcm_SecLockRemainingMs[level] > 0UL) {
+        Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                         DCM_NRC_EXCEEDED_NUMBER_OF_ATTEMPTS);
+        return;
+    }
+
+    if (seedRequest != FALSE) {
         Dcm_Seed = Dcm_GenerateSeed();
         Dcm_SeedLevel = level;
 
@@ -592,48 +673,47 @@ static void Dcm_HandleSecurityAccess(const uint8 *data, uint16 length)
         return;
     }
 
-    if ((subfunction == 0x02U) || (subfunction == 0x04U) ||
-        (subfunction == 0x06U)) {
-        if (subfunction == 0x02U) {
-            level = DCM_SECURITY_LEVEL_1;
-        } else if (subfunction == 0x04U) {
-            level = DCM_SECURITY_LEVEL_2;
-        } else {
-            level = DCM_SECURITY_LEVEL_3;
-        }
-        if (length < 6U) {
-            Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                             DCM_NRC_INCORRECT_MESSAGE_LENGTH);
-            return;
-        }
-        if (Dcm_SeedLevel != level) {
-            Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                             DCM_NRC_REQUEST_SEQUENCE_ERROR);
-            return;
-        }
-
-        key = Dcm_ParseBigEndian(&data[2], 4U);
-        expected = Dcm_ComputeKey(level, Dcm_Seed);
-        if (key != expected) {
-            Dcm_SeedLevel = 0U;
-            Dcm_Seed = 0UL;
-            Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                             DCM_NRC_INVALID_KEY);
-            return;
-        }
-
-        Dcm_SecurityLevel = level;
-        Dcm_SeedLevel = 0U;
-        Dcm_Seed = 0UL;
-
-        Dcm_TxBuffer[0] = (uint8)(DCM_SID_SECURITY_ACCESS + 0x40U);
-        Dcm_TxBuffer[1] = subfunction;
-        Dcm_StartResponse(2U, DCM_SID_SECURITY_ACCESS);
+    if (length < 6U) {
+        Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                         DCM_NRC_INCORRECT_MESSAGE_LENGTH);
+        return;
+    }
+    if (Dcm_SeedLevel != level) {
+        Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                         DCM_NRC_REQUEST_SEQUENCE_ERROR);
         return;
     }
 
-    Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
-                     DCM_NRC_SUBFUNCTION_NOT_SUPPORTED);
+    key = Dcm_ParseBigEndian(&data[2], 4U);
+    expected = Dcm_ComputeKey(level, Dcm_Seed);
+    if (key != expected) {
+        Dcm_SeedLevel = 0U;
+        Dcm_Seed = 0UL;
+        if (Dcm_SecFailedAttempts[level] < 0xFFU) {
+            ++Dcm_SecFailedAttempts[level];
+        }
+        if (Dcm_SecFailedAttempts[level] >= Dcm_SecMaxAttempts) {
+            Dcm_SecDelayRemainingMs[level] = Dcm_SecDelayMs;
+            Dcm_SecLockRemainingMs[level] = Dcm_SecLockMs;
+            Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                             DCM_NRC_EXCEEDED_NUMBER_OF_ATTEMPTS);
+        } else {
+            Dcm_SendNegative(DCM_SID_SECURITY_ACCESS,
+                             DCM_NRC_INVALID_KEY);
+        }
+        return;
+    }
+
+    Dcm_SecurityLevel = level;
+    Dcm_SeedLevel = 0U;
+    Dcm_Seed = 0UL;
+    Dcm_SecFailedAttempts[level] = 0U;
+    Dcm_SecDelayRemainingMs[level] = 0UL;
+    Dcm_SecLockRemainingMs[level] = 0UL;
+
+    Dcm_TxBuffer[0] = (uint8)(DCM_SID_SECURITY_ACCESS + 0x40U);
+    Dcm_TxBuffer[1] = subfunction;
+    Dcm_StartResponse(2U, DCM_SID_SECURITY_ACCESS);
 }
 
 /**
@@ -681,6 +761,13 @@ static void Dcm_HandleWriteDataByIdentifier(const uint8 *data, uint16 length)
 
     for (i = 0U; i < entry->length; ++i) {
         entry->data[i] = data[3U + i];
+    }
+    if (did == DCM_DID_VIN) {
+        if (BswVin_Set(entry->data) != E_OK) {
+            Dcm_SendNegative(DCM_SID_WRITE_DATA_BY_IDENTIFIER,
+                             DCM_NRC_REQUEST_OUT_OF_RANGE);
+            return;
+        }
     }
 
     Dcm_TxBuffer[0] = (uint8)(DCM_SID_WRITE_DATA_BY_IDENTIFIER + 0x40U);
@@ -1133,6 +1220,15 @@ void Dcm_Init(void)
     Dcm_ComMRequested = FALSE;
     Dcm_SeedState = 0x12345678UL;
     Dcm_IoControlValue = 0UL;
+    Dcm_SecMaxAttempts = 3U;
+    Dcm_SecDelayMs = 1000UL;
+    Dcm_SecLockMs = 5000UL;
+    Dcm_SecResetOnSession = FALSE;
+    Dcm_ResetAllSecurityAttempts();
+    (void)BswVin_ResetDefault();
+    if (Dcm_Dids[1].did == DCM_DID_VIN) {
+        (void)BswVin_Get(Dcm_Dids[1].data);
+    }
     Dcm_ResetState();
 
     Dcm_Initialized = TRUE;
@@ -1159,6 +1255,8 @@ void Dcm_MainFunction(void)
     if (Dcm_Initialized == FALSE) {
         return;
     }
+
+    Dcm_AdvanceSecurityTimers();
 
     /* 服务待处理：P2 到点发送 0x78，失败重试，P2* 超时放弃并上报错误。 */
     if (Dcm_ServicePending == TRUE) {
@@ -1321,6 +1419,9 @@ Std_ReturnType Dcm_SetActiveSession(uint8 session)
     Dcm_ActiveSession = session;
     Dcm_Dids[0].data[0] = session;
     Dcm_S3Timer = 0U;
+    if (Dcm_SecResetOnSession != FALSE) {
+        Dcm_ResetAllSecurityAttempts();
+    }
     Dcm_UpdateComMForSession((session != DCM_DEFAULT_SESSION) ? TRUE : FALSE);
 
     return E_OK;
@@ -1441,6 +1542,74 @@ Std_ReturnType Dcm_GetLastResponse(uint8 *buffer, uint16 *length)
         buffer[i] = Dcm_LastResponse[i];
     }
     *length = Dcm_LastResponseLength;
+    return E_OK;
+}
+
+boolean Dcm_IsTxPending(void)
+{
+    return ((Dcm_TxPending != FALSE) || (Dcm_ServicePending != FALSE))
+               ? TRUE
+               : FALSE;
+}
+
+Std_ReturnType Dcm_SetSecurityAttemptLimits(uint8 MaxAttempts, uint32 DelayMs,
+                                            uint32 LockMs)
+{
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((MaxAttempts == 0U) || (MaxAttempts > 10U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    if ((DelayMs == 0UL) && (LockMs == 0UL)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    Dcm_SecMaxAttempts = MaxAttempts;
+    Dcm_SecDelayMs = DelayMs;
+    Dcm_SecLockMs = LockMs;
+    return E_OK;
+}
+
+Std_ReturnType Dcm_SetSecurityResetOnSession(boolean Enable)
+{
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    Dcm_SecResetOnSession = Enable;
+    return E_OK;
+}
+
+Std_ReturnType Dcm_GetSecurityLockState(uint8 Level, uint8 *FailedAttempts,
+                                        uint32 *DelayRemainingMs,
+                                        uint32 *LockRemainingMs)
+{
+    if (Dcm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((Level < DCM_SECURITY_LEVEL_1) ||
+        (Level > DCM_SECURITY_LEVEL_3)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if ((FailedAttempts == NULL_PTR) || (DelayRemainingMs == NULL_PTR) ||
+        (LockRemainingMs == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_DCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *FailedAttempts = Dcm_SecFailedAttempts[Level];
+    *DelayRemainingMs = Dcm_SecDelayRemainingMs[Level];
+    *LockRemainingMs = Dcm_SecLockRemainingMs[Level];
     return E_OK;
 }
 

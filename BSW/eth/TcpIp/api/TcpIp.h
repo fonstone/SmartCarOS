@@ -71,11 +71,18 @@ typedef uint8 TcpIp_DomainType;
 #define TCPIP_AF_INET               ((TcpIp_DomainType)0U)
 #define TCPIP_AF_INET6              ((TcpIp_DomainType)1U)
 
-/** @brief 套接字地址（IPv4 网络字节序数值 + 主机序端口）。 */
+/** @brief 套接字地址（IPv4 网络字节序数值 + 主机序端口；IPv6 使用 addr6）。 */
 typedef struct TcpIp_SockAddrType_tag {
     uint32 addr;
     uint16 port;
+    uint8  addr6[16];
 } TcpIp_SockAddrType;
+
+/** @brief IPv6 地址长度。 */
+#define TCPIP_IPV6_ADDR_LEN         ((uint8)16U)
+/** @brief IPv6 默认本机地址 fd00::10。 */
+#define TCPIP_LOCAL_IPV6_DEFAULT \
+    { 0xFDU, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0x10U }
 
 /** @brief 套接字状态。 */
 typedef uint8 TcpIp_SocketStateType;
@@ -117,6 +124,12 @@ typedef struct TcpIp_StatisticsType_tag {
     uint32 TcpRx;
     uint32 TcpRetrans;
     uint32 IcmpEcho;
+    uint32 TcpAccepted;
+    uint32 TcpRejected;
+    uint32 Ipv6Rx;
+    uint32 NdpSent;
+    uint32 NdpReceived;
+    uint32 Icmpv6Echo;
 } TcpIp_StatisticsType;
 
 /** @brief 初始化 TCP/IP 栈。 */
@@ -154,6 +167,18 @@ Std_ReturnType TcpIp_Connect(TcpIp_SockIdType sockId,
                              const TcpIp_SockAddrType *pServerAddr);
 /** @brief TCP 服务端监听。 */
 Std_ReturnType TcpIp_TcpListen(TcpIp_SockIdType sockId);
+/** @brief 带 backlog 的 TCP 监听。 */
+Std_ReturnType TcpIp_TcpListenEx(TcpIp_SockIdType sockId, uint8 backlog);
+/**
+ * @brief 取出一个已完成三次握手的服务端连接。
+ * @return E_OK 表示返回新连接套接字，E_NOT_OK 表示无待接受连接。
+ */
+Std_ReturnType TcpIp_TcpAccept(TcpIp_SockIdType listenSockId,
+                               TcpIp_SockIdType *clientSockId,
+                               TcpIp_SockAddrType *pRemoteAddr);
+/** @brief 查询监听套接字当前待 accept 连接数。 */
+Std_ReturnType TcpIp_GetPendingConnections(TcpIp_SockIdType listenSockId,
+                                           uint8 *count);
 /** @brief TCP 发送（可分段）。 */
 Std_ReturnType TcpIp_TcpTransmit(TcpIp_SockIdType sockId, const uint8 *pData,
                                  uint16 len);
@@ -175,9 +200,16 @@ Std_ReturnType TcpIp_SetLocalIpConfig(uint32 localIp, uint32 netmask,
                                       uint32 gatewayIp);
 Std_ReturnType TcpIp_GetLocalIpConfig(uint32 *localIp, uint32 *netmask,
                                       uint32 *gatewayIp);
+/** @brief 配置/读取本机 IPv6 参数与静态 NDP 表项。 */
+Std_ReturnType TcpIp_SetLocalIpv6Config(const uint8 *localIp6, uint8 prefixLen);
+Std_ReturnType TcpIp_GetLocalIpv6Config(uint8 *localIp6, uint8 *prefixLen);
+Std_ReturnType TcpIp_AddStaticNdpEntry(const uint8 *ip6, const uint8 *macAddr);
+
 /** @brief 读取/清零统计。 */
 Std_ReturnType TcpIp_GetStatistics(TcpIp_StatisticsType *stats);
 Std_ReturnType TcpIp_ResetStatistics(void);
+/** @brief 查询协议栈是否已初始化。 */
+boolean TcpIp_IsInitialized(void);
 
 /** @brief HAL：旧接口回环关闭时把数据发到网络（弱符号）。 */
 Std_ReturnType TcpIp_Hal_Transmit(uint16 sockId, const uint8 *data, uint16 len);

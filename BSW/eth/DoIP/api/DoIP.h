@@ -25,12 +25,24 @@ extern "C" {
 #define DOIP_VIN_LENGTH                 ((uint8)17U)
 /** @brief DoIP 头长度。 */
 #define DOIP_HEADER_LENGTH              ((uint16)8U)
-/** @brief 单帧最大长度（与套接字缓冲一致）。 */
-#define DOIP_MAX_FRAME                  ((uint16)256U)
+/** @brief 单帧最大长度（与套接字缓冲一致，支持 Dcm 长响应）。 */
+#define DOIP_MAX_FRAME                  ((uint16)BSW_CFG_DOIP_MAX_FRAME)
 /** @brief 单帧最大载荷。 */
 #define DOIP_MAX_PAYLOAD                ((uint16)(DOIP_MAX_FRAME - DOIP_HEADER_LENGTH))
 /** @brief 响应重试队列深度。 */
-#define DOIP_QUEUE_DEPTH                ((uint8)4U)
+#define DOIP_QUEUE_DEPTH                ((uint8)8U)
+/** @brief 每连接 TCP 流重组缓冲。 */
+#define DOIP_STREAM_BUFFER_SIZE         ((uint16)(DOIP_MAX_FRAME * 2U))
+/** @brief TLS 记录最大长度。 */
+#define DOIP_TLS_MAX_RECORD             ((uint16)(DOIP_MAX_FRAME + 64U))
+#define DOIP_TLS_CERT_MAX               ((uint8)64U)
+#define DOIP_TLS_PSK_MAX                ((uint8)32U)
+/** @brief TLS 连接状态。 */
+#define DOIP_TLS_STATE_DISABLED         ((uint8)0U)
+#define DOIP_TLS_STATE_WAIT_CLIENT_HELLO ((uint8)1U)
+#define DOIP_TLS_STATE_WAIT_CLIENT_KEY  ((uint8)2U)
+#define DOIP_TLS_STATE_ESTABLISHED     ((uint8)3U)
+#define DOIP_TLS_STATE_FAILED          ((uint8)4U)
 /** @brief DoIP 使用的 SoAd PDU（TCP / UDP）。 */
 #define DOIP_PDU_ID                     ((PduIdType)3U)
 #define DOIP_UDP_PDU_ID                 ((PduIdType)8U)
@@ -101,7 +113,24 @@ typedef struct DoIP_StatisticsType_tag {
     uint32 Nacks;
     uint32 AliveChecks;
     uint32 Timeouts;
+    uint32 StreamFrames;
+    uint32 StreamDropped;
+    uint32 TlsHandshakes;
+    uint32 TlsFailures;
+    uint32 TlsRecordsEncrypted;
+    uint32 TlsRecordsDecrypted;
 } DoIP_StatisticsType;
+
+/** @brief DoIP TLS 运行配置（静态证书与 PSK）。 */
+typedef struct DoIP_TlsProfileType_tag {
+    uint8   ServerCert[DOIP_TLS_CERT_MAX];
+    uint8   ServerCertLen;
+    uint8   ClientCert[DOIP_TLS_CERT_MAX];
+    uint8   ClientCertLen;
+    uint8   Psk[DOIP_TLS_PSK_MAX];
+    uint8   PskLen;
+    boolean RequireClientCert;
+} DoIP_TlsProfileType;
 
 /**
  * @brief  初始化 DoIP（同时初始化 SoAd/TcpIp）。
@@ -170,10 +199,41 @@ Std_ReturnType DoIP_SendVehicleAnnouncement(void);
 Std_ReturnType DoIP_SetInactivityTimeout(uint32 cycles);
 
 /**
- * @brief  可选 TLS 门控（BSW_CFG_DOIP_TLS_ENABLE 未开启时启用返回 E_NOT_OK）。
+ * @brief  可选 TLS 门控（BSW_CFG_DOIP_TLS_ENABLE 未开启时需先加载运行配置）。
  */
 Std_ReturnType DoIP_EnableTls(boolean enable);
 Std_ReturnType DoIP_GetTlsEnabled(boolean *enabled);
+/** @brief 配置 TLS 静态证书与 PSK（长度受限，PSK 至少 16 字节）。 */
+Std_ReturnType DoIP_TlsSetProfile(const DoIP_TlsProfileType *Profile);
+/** @brief 清除 TLS 运行配置。 */
+void DoIP_TlsClearProfile(void);
+/** @brief 读取连接 TLS 状态（DOIP_TLS_STATE_*）。 */
+Std_ReturnType DoIP_TlsGetState(uint8 Connection, uint8 *State);
+/** @brief 构造客户端握手记录（ClientHello / ClientKeyExchange）供诊断仪/测试使用。 */
+Std_ReturnType DoIP_TlsBuildClientHello(uint8 *Buffer, uint16 Capacity,
+                                        uint16 *Length,
+                                        const uint8 *ClientRandom,
+                                        const uint8 *ClientCert,
+                                        uint8 ClientCertLen);
+Std_ReturnType DoIP_TlsBuildClientKeyExchange(uint8 *Buffer, uint16 Capacity,
+                                              uint16 *Length,
+                                              const uint8 *ClientRandom,
+                                              const uint8 *ServerRandom,
+                                              const uint8 *Psk,
+                                              uint8 PskLen);
+/** @brief 使用已建立连接的会话密钥构造应用数据记录（测试/诊断仪侧加密）。 */
+Std_ReturnType DoIP_TlsBuildApplicationRecord(uint8 Connection,
+                                              uint32 Sequence,
+                                              const uint8 *Plain,
+                                              uint16 PlainLen,
+                                              uint8 *Record,
+                                              uint16 Capacity,
+                                              uint16 *RecordLen);
+/** @brief 读取最近一次握手/发送的 TLS 原始记录（追踪/互操作测试）。 */
+Std_ReturnType DoIP_TlsGetLastHandshake(uint8 *Buffer, uint16 Capacity,
+                                        uint16 *Length);
+Std_ReturnType DoIP_TlsGetLastTxRecord(uint8 *Buffer, uint16 Capacity,
+                                       uint16 *Length);
 
 /**
  * @brief  读取统计信息。

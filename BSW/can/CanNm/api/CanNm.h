@@ -45,6 +45,7 @@ typedef struct CanNm_StatisticsType_tag {
     uint32 Wakeups;
     uint32 Sleeps;
     uint32 MessageTimeouts;
+    uint32 TxConfirmations;
 } CanNm_StatisticsType;
 
 /** @brief 初始化。 */
@@ -76,6 +77,13 @@ uint32 CanNm_GetPncVector(uint8 channel);
 Std_ReturnType CanNm_SetPncFilterMask(uint8 channel, uint32 mask);
 /** @brief 查询节点在线状态。 */
 boolean CanNm_IsNodeOnline(uint8 channel, uint8 NodeId);
+/** @brief 设置通道映射（ComM 通道、PduR 与 CanIf 发送 PDU）。 */
+Std_ReturnType CanNm_SetChannelMapping(uint8 channel, uint8 comChannel,
+                                       PduIdType pduRId, PduIdType canIfId);
+/** @brief 读取通道映射（无效通道返回 E_NOT_OK）。 */
+Std_ReturnType CanNm_GetChannelMapping(uint8 channel, uint8 *comChannel,
+                                       PduIdType *pduRId, PduIdType *canIfId,
+                                       boolean *valid);
 /** @brief 读取统计。 */
 Std_ReturnType CanNm_GetStatistics(CanNm_StatisticsType *stats);
 /** @brief 读取版本信息。 */

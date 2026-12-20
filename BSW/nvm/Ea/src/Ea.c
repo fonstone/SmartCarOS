@@ -58,6 +58,8 @@ static uint8 Ea_JobResult;
 static boolean Ea_Initialized;
 /** @brief EEPROM 区域格式次数。 */
 static uint16 Ea_AreaSequence;
+/** @brief 健康与轮转统计。 */
+static Ea_StatisticsType Ea_Statistics;
 
 /** @brief 当前作业。 */
 static Ea_JobType Ea_Job;
@@ -185,6 +187,7 @@ static boolean Ea_LoadSlot(uint32 Address, uint16 BlockNumber, uint8 Instance,
         return FALSE;
     }
     if (Ea_SlotBuffer[3] != Ea_Crc8(Ea_SlotBuffer, 3U)) {
+        ++Ea_Statistics.CrcErrors;
         return FALSE;
     }
 
@@ -202,6 +205,7 @@ static boolean Ea_LoadSlot(uint32 Address, uint16 BlockNumber, uint8 Instance,
     if (Ea_SlotBuffer[7] !=
         Ea_Crc8(&Ea_SlotBuffer[EA_SLOT_HEADER_SIZE],
                 (uint32)EA_CFG_BLOCK_DATA_LENGTH)) {
+        ++Ea_Statistics.CrcErrors;
         return FALSE;
     }
     if (Data != NULL_PTR) {
@@ -234,6 +238,9 @@ static void Ea_SelectNewest(uint16 BlockNumber, Ea_SelectedType *Selected)
         }
         if ((Selected->Found == FALSE) ||
             (Ea_IsNewer(sequence, Selected->Sequence) != FALSE)) {
+            if (Selected->Found != FALSE) {
+                ++Ea_Statistics.InstanceSwitches;
+            }
             Selected->Found = TRUE;
             Selected->Instance = instance;
             Selected->Length = length;
@@ -333,6 +340,7 @@ void Ea_Init(void)
     Ea_Job.Address = 0U;
     Ea_JobState = EA_STATE_IDLE;
     Ea_AreaSequence = 0U;
+    (void)memset(&Ea_Statistics, 0, sizeof(Ea_Statistics));
 
     if (Ea_ReadAreaHeader(&sequence) == FALSE) {
         if (Eep_Erase(0U, EEP_TOTAL_SIZE) != E_OK) {
@@ -344,6 +352,7 @@ void Ea_Init(void)
             return;
         }
         Ea_AreaSequence = 0U;
+        ++Ea_Statistics.AreaFormats;
     } else {
         Ea_AreaSequence = sequence;
     }
@@ -394,6 +403,7 @@ Std_ReturnType Ea_Read(uint16 BlockNumber, uint16 BlockOffset,
     }
 
     (void)memcpy(DataBufferPtr, &Ea_ReadBuffer[BlockOffset], (size_t)Length);
+    ++Ea_Statistics.ReadCount;
     return E_OK;
 }
 
@@ -493,7 +503,8 @@ void Ea_MainFunction(void)
         }
         Ea_SelectNewest((uint16)Ea_Job.Block, &selected);
         targetInstance = (selected.Found != FALSE)
-                             ? (uint8)(selected.Instance ^ 1U)
+                             ? (uint8)((selected.Instance + 1U) %
+                                       (uint8)EA_INSTANCE_COUNT)
                              : 0U;
         targetSequence = (selected.Found != FALSE)
                              ? (uint16)(selected.Sequence + 1U)
@@ -510,6 +521,7 @@ void Ea_MainFunction(void)
 
         if (Eep_Write(Ea_Job.Address, Ea_SlotBuffer, (uint32)EA_SLOT_SIZE) !=
             E_OK) {
+            ++Ea_Statistics.VerifyFailures;
             Ea_FinishJob(MEMIF_JOB_FAILED);
             break;
         }
@@ -520,29 +532,36 @@ void Ea_MainFunction(void)
         if (Ea_LoadSlot(Ea_Job.Address, (uint16)Ea_Job.Block, Ea_Job.Instance,
                         Ea_VerifyData, &verifyLength, &verifySequence) ==
             FALSE) {
+            ++Ea_Statistics.VerifyFailures;
             Ea_FinishJob(MEMIF_JOB_FAILED);
             break;
         }
         if (verifySequence != Ea_Job.Sequence) {
+            ++Ea_Statistics.VerifyFailures;
             Ea_FinishJob(MEMIF_JOB_FAILED);
             break;
         }
         if (Ea_Job.Type == EA_JOBTYPE_ERASE) {
             if (verifyLength != 0U) {
+                ++Ea_Statistics.VerifyFailures;
                 Ea_FinishJob(MEMIF_JOB_FAILED);
                 break;
             }
+            ++Ea_Statistics.EraseCount;
         } else {
             if (verifyLength != (uint8)EA_CFG_BLOCK_DATA_LENGTH) {
+                ++Ea_Statistics.VerifyFailures;
                 Ea_FinishJob(MEMIF_JOB_FAILED);
                 break;
             }
             if (memcmp(Ea_VerifyData, Ea_JobData,
                        (size_t)EA_CFG_BLOCK_DATA_LENGTH) != 0) {
                 /* 回读数据内容确认写入一致。 */
+                ++Ea_Statistics.VerifyFailures;
                 Ea_FinishJob(MEMIF_JOB_FAILED);
                 break;
             }
+            ++Ea_Statistics.WriteCount;
         }
         Ea_FinishJob(MEMIF_JOB_OK);
         break;
@@ -550,6 +569,40 @@ void Ea_MainFunction(void)
     default:
         break;
     }
+}
+
+Std_ReturnType Ea_GetStatistics(Ea_StatisticsType *stats)
+{
+    if (Ea_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_EA, BSW_API_GET_MODE, BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (stats == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_EA, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *stats = Ea_Statistics;
+    return E_OK;
+}
+
+void Ea_ResetStatistics(void)
+{
+    (void)memset(&Ea_Statistics, 0, sizeof(Ea_Statistics));
+}
+
+Std_ReturnType Ea_GetCapacity(Ea_CapacityType *capacity)
+{
+    if (capacity == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_EA, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    capacity->MaxBlocks = (uint16)BSW_CFG_EA_MAX_BLOCK;
+    capacity->BlockDataLength = EA_CFG_BLOCK_DATA_LENGTH;
+    capacity->InstanceCount = EA_INSTANCE_COUNT;
+    capacity->TotalSize = EEP_TOTAL_SIZE;
+    return E_OK;
 }
 
 void Ea_GetVersionInfo(Std_VersionInfoType *VersionInfo)

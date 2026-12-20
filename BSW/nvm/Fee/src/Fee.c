@@ -31,8 +31,8 @@
 #define FEE_BANK_STATE_VALID    ((uint8)0xA5U)
 /** @brief bank A 在 Flash 中的地址。 */
 #define FEE_BANK_A_ADDRESS      ((uint32)0x00000000U)
-/** @brief bank B 在 Flash 中的地址（第二个 Fls 扇区）。 */
-#define FEE_BANK_B_ADDRESS      ((uint32)0x00001000U)
+/** @brief bank B 在 Flash 中的地址（第二个 bank）。 */
+#define FEE_BANK_B_ADDRESS      ((uint32)FEE_BANK_SIZE)
 /** @brief Fls 同步等待的最大轮询次数。 */
 #define FEE_FLS_GUARD_LIMIT     ((uint32)1000U)
 
@@ -62,6 +62,8 @@ static uint32 Fee_BankSequence[FEE_BANK_COUNT];
 static uint32 Fee_WriteOffset;
 /** @brief 垃圾回收次数。 */
 static uint32 Fee_GCCount;
+/** @brief 健康与磨损统计。 */
+static Fee_StatisticsType Fee_Statistics;
 
 /** @brief 块影子有效标志。 */
 static boolean Fee_ShadowValid[BSW_CFG_FEE_MAX_BLOCK];
@@ -200,7 +202,6 @@ static Std_ReturnType Fee_FlsRead(uint32 Address, uint8 *Data, uint32 Length)
     }
     return (Fls_GetJobResult() == FLS_JOB_OK) ? E_OK : E_NOT_OK;
 }
-
 /**
  * @brief  同步执行一次 Fls 写作业。
  */
@@ -209,6 +210,9 @@ static Std_ReturnType Fee_FlsWrite(uint32 Address, const uint8 *Data,
 {
     uint32 guard = 0U;
 
+    if (Fls_GetStatus() != FLS_IDLE) {
+        return E_NOT_OK;
+    }
     if (Fls_Write(Address, Data, Length) != E_OK) {
         return E_NOT_OK;
     }
@@ -239,7 +243,14 @@ static Std_ReturnType Fee_FlsErase(uint32 Address, uint32 Length)
             return E_NOT_OK;
         }
     }
-    return (Fls_GetJobResult() == FLS_JOB_OK) ? E_OK : E_NOT_OK;
+    if (Fls_GetJobResult() == FLS_JOB_OK) {
+        uint8 bank = (Address < FEE_BANK_SIZE) ? 0U : 1U;
+        if (bank < FEE_BANK_COUNT) {
+            ++Fee_Statistics.BankEraseCount[bank];
+        }
+        return E_OK;
+    }
+    return E_NOT_OK;
 }
 
 /**
@@ -271,6 +282,7 @@ static boolean Fee_ReadBankHeader(uint8 Bank, uint32 *Sequence)
         return FALSE;
     }
     if (header[9] != Fee_Crc8(header, 9U)) {
+        ++Fee_Statistics.CrcErrors;
         return FALSE;
     }
     *Sequence = Fee_GetU32(&header[4]);
@@ -341,6 +353,8 @@ static void Fee_ScanBank(void)
         }
         if (Fee_ScanBuffer[3] !=
             Fee_Crc8(Fee_ScanBuffer, FEE_RECORD_HEADER_SIZE - 1U)) {
+            ++Fee_Statistics.InvalidRecords;
+            ++Fee_Statistics.CrcErrors;
             break; /* 记录头损坏，后续内容不可信 */
         }
 
@@ -374,6 +388,8 @@ static void Fee_ScanBank(void)
                                 (uint32)FEE_RECORD_HEADER_SIZE +
                                     (uint32)length);
         if (storedCrc != computedCrc) {
+            ++Fee_Statistics.CrcErrors;
+            ++Fee_Statistics.InvalidRecords;
             break; /* 记录不完整（掉电） */
         }
 
@@ -414,6 +430,7 @@ static Std_ReturnType Fee_MigrateData(void)
     uint16 size;
 
     if (Fee_FlsErase(Fee_BankAddress(newBank), FEE_BANK_SIZE) != E_OK) {
+        ++Fee_Statistics.MigrationFailures;
         return E_NOT_OK;
     }
 
@@ -424,10 +441,12 @@ static Std_ReturnType Fee_MigrateData(void)
         size = Fee_BuildRecord(block, FEE_CFG_BLOCK_DATA_LENGTH,
                                Fee_ShadowData[block]);
         if ((offset + (uint32)size) > FEE_BANK_SIZE) {
+            ++Fee_Statistics.MigrationFailures;
             return E_NOT_OK;
         }
         if (Fee_FlsWrite(Fee_BankAddress(newBank) + offset, Fee_RecordBuffer,
                          (uint32)size) != E_OK) {
+            ++Fee_Statistics.MigrationFailures;
             return E_NOT_OK;
         }
         offset += (uint32)size;
@@ -437,6 +456,7 @@ static Std_ReturnType Fee_MigrateData(void)
     Fee_BuildBankHeader(newSequence);
     if (Fee_FlsWrite(Fee_BankAddress(newBank), Fee_RecordBuffer,
                      FEE_BANK_HDR_SIZE) != E_OK) {
+        ++Fee_Statistics.MigrationFailures;
         return E_NOT_OK;
     }
 
@@ -450,6 +470,8 @@ static Std_ReturnType Fee_MigrateData(void)
     Fee_BankSequence[newBank] = newSequence;
     Fee_WriteOffset = offset;
     ++Fee_GCCount;
+    ++Fee_Statistics.GcCount;
+    ++Fee_Statistics.BankSwitches;
     return E_OK;
 }
 
@@ -478,6 +500,7 @@ static void Fee_Setup(boolean FullScan)
     Fee_JobImageLength = 0U;
     Fee_JobRetry = 0U;
     Fee_GCCount = 0U;
+    (void)memset(&Fee_Statistics, 0, sizeof(Fee_Statistics));
     Fee_ScanPending = FALSE;
     Fee_WriteOffset = FEE_BANK_HDR_SIZE;
     sequence[0] = 0U;
@@ -554,10 +577,12 @@ static void Fee_CommitWrite(void)
 
     if (Fee_Job.Type == FEE_JOBTYPE_ERASE) {
         Fee_ShadowValid[block] = FALSE;
+        ++Fee_Statistics.EraseCount;
     } else {
         (void)memcpy(Fee_ShadowData[block], Fee_JobData,
                      (size_t)FEE_CFG_BLOCK_DATA_LENGTH);
         Fee_ShadowValid[block] = TRUE;
+        ++Fee_Statistics.WriteCount;
     }
 }
 
@@ -602,6 +627,7 @@ Std_ReturnType Fee_Read(uint16 BlockNumber, uint16 BlockOffset,
 
     (void)memcpy(DataBufferPtr, &Fee_ShadowData[BlockNumber][BlockOffset],
                  (size_t)Length);
+    ++Fee_Statistics.ReadCount;
     return E_OK;
 }
 
@@ -676,6 +702,45 @@ uint8 Fee_GetJobResult(void)
         return MEMIF_JOB_FAILED;
     }
     return Fee_JobResult;
+}
+
+Std_ReturnType Fee_GetStatistics(Fee_StatisticsType *stats)
+{
+    if (Fee_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FEE, BSW_API_GET_MODE, BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (stats == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FEE, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *stats = Fee_Statistics;
+    stats->GcCount = Fee_GCCount;
+    return E_OK;
+}
+
+void Fee_ResetStatistics(void)
+{
+    uint32 gc = Fee_GCCount;
+
+    (void)memset(&Fee_Statistics, 0, sizeof(Fee_Statistics));
+    Fee_GCCount = gc;
+    Fee_Statistics.GcCount = gc;
+}
+
+Std_ReturnType Fee_GetCapacity(Fee_CapacityType *capacity)
+{
+    if (capacity == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FEE, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    capacity->MaxBlocks = (uint16)BSW_CFG_FEE_MAX_BLOCK;
+    capacity->BlockDataLength = FEE_CFG_BLOCK_DATA_LENGTH;
+    capacity->BankSize = FEE_BANK_SIZE;
+    capacity->BankCount = FEE_BANK_COUNT;
+    return E_OK;
 }
 
 uint32 Fee_GetGCCount(void)

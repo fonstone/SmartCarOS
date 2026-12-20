@@ -79,6 +79,20 @@ typedef struct SomeIp_EventHandlerEntryType_tag {
     SomeIp_NotifyHandlerType Handler;
 } SomeIp_EventHandlerEntryType;
 
+typedef struct SomeIp_TpSlotType_tag {
+    boolean Active;
+    uint16  ServiceId;
+    uint16  MethodId;
+    uint16  ClientId;
+    uint16  SessionId;
+    uint8   MessageType;
+    uint8   InterfaceVersion;
+    uint8   ReturnCode;
+    uint16  Received;
+    uint16  Timer;
+    uint8   Buffer[SOMEIP_TP_MAX_MESSAGE];
+} SomeIp_TpSlotType;
+
 typedef struct SomeIp_SubscriptionType_tag {
     boolean Active;
     uint16  ServiceId;
@@ -119,6 +133,8 @@ static SomeIp_ResponseHandlerEntryType
     SomeIp_ResponseHandlers[SOMEIP_MAX_METHODS];
 static SomeIp_EventHandlerEntryType SomeIp_EventHandlers[SOMEIP_MAX_EVENTS];
 static SomeIp_SubscriptionType SomeIp_Subscriptions[SOMEIP_MAX_EVENTS];
+static SomeIp_TpSlotType SomeIp_TpSlots[SOMEIP_TP_SLOTS];
+static uint8 SomeIp_TpRxBuffer[SOMEIP_HEADER_LENGTH + SOMEIP_TP_MAX_MESSAGE];
 static SomeIp_SdConfigType SomeIp_SdConfig;
 static SomeIp_StatisticsType SomeIp_Statistics;
 static uint8 SomeIp_TxBuffer[SOMEIP_MAX_FRAME];
@@ -984,6 +1000,16 @@ void SomeIp_Init(void)
     SomeIp_Statistics.ErrorResponses = 0UL;
     SomeIp_Statistics.Dropped = 0UL;
     SomeIp_Statistics.PendingTimeouts = 0UL;
+    SomeIp_Statistics.TpSegmentsSent = 0UL;
+    SomeIp_Statistics.TpSegmentsReceived = 0UL;
+    SomeIp_Statistics.TpReassemblies = 0UL;
+    SomeIp_Statistics.TpTimeouts = 0UL;
+    SomeIp_Statistics.TpDrops = 0UL;
+    for (i = 0U; i < SOMEIP_TP_SLOTS; ++i) {
+        SomeIp_TpSlots[i].Active = FALSE;
+        SomeIp_TpSlots[i].Received = 0U;
+        SomeIp_TpSlots[i].Timer = 0U;
+    }
     SomeIp_Initialized = TRUE;
     (void)SoAd_RegisterRxHandler(SOMEIP_SD_PDU_ID, SomeIp_SoAdRxHandler);
     (void)SoAd_RegisterRxHandler(SOMEIP_PDU_ID, SomeIp_SoAdRxHandler);
@@ -1056,6 +1082,19 @@ void SomeIp_MainFunction(void)
                  (uint64)period) >
                 ((uint64)SomeIp_RemoteServices[i].Ttl * 1000ULL)) {
                 SomeIp_RemoteServices[i].Available = FALSE;
+            }
+        }
+    }
+
+    /* TP 重组超时清理。 */
+    for (i = 0U; i < SOMEIP_TP_SLOTS; ++i) {
+        if (SomeIp_TpSlots[i].Active != FALSE) {
+            if (SomeIp_TpSlots[i].Timer > 0U) {
+                --SomeIp_TpSlots[i].Timer;
+            }
+            if (SomeIp_TpSlots[i].Timer == 0U) {
+                SomeIp_TpSlots[i].Active = FALSE;
+                ++SomeIp_Statistics.TpTimeouts;
             }
         }
     }
@@ -1298,6 +1337,71 @@ Std_ReturnType SomeIp_SendNotification(uint16 serviceId, uint16 eventId,
     return ret;
 }
 
+Std_ReturnType SomeIp_SendTpMessage(uint16 serviceId, uint16 methodId,
+                                    SomeIp_MessageTypeType messageType,
+                                    const uint8 *pPayload, uint16 payloadLen,
+                                    uint16 clientId, uint16 sessionId)
+{
+    uint16 offset = 0U;
+    uint16 idx;
+
+    if (SomeIp_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SOMEIP, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((pPayload == NULL_PTR) && (payloadLen > 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SOMEIP, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((payloadLen == 0U) || (payloadLen > SOMEIP_TP_MAX_MESSAGE) ||
+        ((payloadLen % 16U) != 0U)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SOMEIP, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    while (offset < payloadLen) {
+        SomeIp_MessageHeaderType hdr;
+        uint16 chunk = (uint16)(payloadLen - offset);
+        uint32 tpWord;
+        uint16 frameLen;
+
+        if (chunk > SOMEIP_TP_MAX_SEGMENT) {
+            chunk = SOMEIP_TP_MAX_SEGMENT;
+        }
+        hdr.serviceId = serviceId;
+        hdr.methodId = methodId;
+        hdr.length = 8UL + (uint32)SOMEIP_TP_HEADER_LENGTH + (uint32)chunk;
+        hdr.clientId = clientId;
+        hdr.sessionId = sessionId;
+        hdr.protocolVersion = SOMEIP_PROTOCOL_VERSION;
+        hdr.interfaceVersion = SomeIp_InterfaceVersionOf(serviceId);
+        hdr.messageType = (uint8)((uint8)messageType | SOMEIP_MSG_TP_FLAG);
+        hdr.returnCode = SOMEIP_RET_OK;
+        SomeIp_EncodeHeader(SomeIp_TxBuffer, &hdr);
+        tpWord = (((uint32)(offset / 16U)) << 4U) |
+                 (((offset + chunk) < payloadLen) ? 1UL : 0UL);
+        SomeIp_WriteBe32(&SomeIp_TxBuffer[SOMEIP_HEADER_LENGTH], tpWord);
+        for (idx = 0U; idx < chunk; ++idx) {
+            SomeIp_TxBuffer[SOMEIP_HEADER_LENGTH +
+                            SOMEIP_TP_HEADER_LENGTH + idx] =
+                pPayload[offset + idx];
+        }
+        frameLen = (uint16)(SOMEIP_HEADER_LENGTH + SOMEIP_TP_HEADER_LENGTH +
+                            chunk);
+        if (SomeIp_TransmitOrQueue(
+                (uint8)SomeIp_TxPduOf(serviceId, methodId),
+                SomeIp_TxBuffer, frameLen) != E_OK) {
+            return E_NOT_OK;
+        }
+        ++SomeIp_Statistics.TpSegmentsSent;
+        offset = (uint16)(offset + chunk);
+    }
+    ++SomeIp_Statistics.TxMessages;
+    return E_OK;
+}
+
 Std_ReturnType SomeIp_RxIndication(PduIdType RxPduId,
                                    const PduInfoType *PduInfoPtr)
 {
@@ -1331,6 +1435,105 @@ Std_ReturnType SomeIp_RxIndication(PduIdType RxPduId,
         return E_NOT_OK;
     }
     payload = &PduInfoPtr->SduDataPtr[SOMEIP_HEADER_LENGTH];
+    if (((uint8)hdr.messageType & SOMEIP_MSG_TP_FLAG) != 0U) {
+        uint32 tpWord;
+        uint16 dataLen;
+        uint16 segOffset;
+        boolean more;
+        SomeIp_TpSlotType *slot = NULL_PTR;
+        uint8 i;
+
+        if (payloadLen < SOMEIP_TP_HEADER_LENGTH) {
+            ++SomeIp_Statistics.TpDrops;
+            return E_NOT_OK;
+        }
+        tpWord = SomeIp_ReadBe32(payload);
+        segOffset = (uint16)(((tpWord >> 4U) & 0x0FFFFFFFUL) * 16UL);
+        more = ((tpWord & 1UL) != 0UL) ? TRUE : FALSE;
+        dataLen = (uint16)(payloadLen - SOMEIP_TP_HEADER_LENGTH);
+        if (((uint32)segOffset + (uint32)dataLen > (uint32)SOMEIP_TP_MAX_MESSAGE)) {
+            ++SomeIp_Statistics.TpDrops;
+            return E_NOT_OK;
+        }
+        for (i = 0U; i < SOMEIP_TP_SLOTS; ++i) {
+            if ((SomeIp_TpSlots[i].Active != FALSE) &&
+                (SomeIp_TpSlots[i].ServiceId == hdr.serviceId) &&
+                (SomeIp_TpSlots[i].MethodId == hdr.methodId) &&
+                (SomeIp_TpSlots[i].ClientId == hdr.clientId) &&
+                (SomeIp_TpSlots[i].SessionId == hdr.sessionId)) {
+                slot = &SomeIp_TpSlots[i];
+                break;
+            }
+        }
+        if (slot == NULL_PTR) {
+            for (i = 0U; i < SOMEIP_TP_SLOTS; ++i) {
+                if (SomeIp_TpSlots[i].Active == FALSE) {
+                    slot = &SomeIp_TpSlots[i];
+                    break;
+                }
+            }
+        }
+        if (slot == NULL_PTR) {
+            ++SomeIp_Statistics.TpDrops;
+            return E_NOT_OK;
+        }
+        if (slot->Active == FALSE) {
+            slot->Active = TRUE;
+            slot->ServiceId = hdr.serviceId;
+            slot->MethodId = hdr.methodId;
+            slot->ClientId = hdr.clientId;
+            slot->SessionId = hdr.sessionId;
+            slot->MessageType = (uint8)(hdr.messageType &
+                                        (uint8)(~SOMEIP_MSG_TP_FLAG));
+            slot->InterfaceVersion = hdr.interfaceVersion;
+            slot->ReturnCode = hdr.returnCode;
+            slot->Received = 0U;
+        }
+        if (segOffset != slot->Received) {
+            if (segOffset == 0U) {
+                slot->Received = 0U;
+            } else {
+                ++SomeIp_Statistics.TpDrops;
+                return E_NOT_OK;
+            }
+        }
+        {
+            uint16 k;
+            for (k = 0U; k < dataLen; ++k) {
+                slot->Buffer[slot->Received + k] =
+                    payload[SOMEIP_TP_HEADER_LENGTH + k];
+            }
+        }
+        slot->Received = (uint16)(slot->Received + dataLen);
+        slot->Timer = SOMEIP_REQUEST_TIMEOUT_CYCLES;
+        ++SomeIp_Statistics.TpSegmentsReceived;
+        if (more != FALSE) {
+            return E_OK;
+        }
+        {
+            SomeIp_MessageHeaderType finalHdr = hdr;
+            PduInfoType finalInfo;
+            uint16 frameLen;
+            uint16 k;
+
+            finalHdr.messageType = (uint8)(hdr.messageType &
+                                           (uint8)(~SOMEIP_MSG_TP_FLAG));
+            finalHdr.length = 8UL + (uint32)slot->Received;
+            SomeIp_EncodeHeader(SomeIp_TpRxBuffer, &finalHdr);
+            for (k = 0U; k < slot->Received; ++k) {
+                SomeIp_TpRxBuffer[SOMEIP_HEADER_LENGTH + k] =
+                    slot->Buffer[k];
+            }
+            frameLen = (uint16)(SOMEIP_HEADER_LENGTH + slot->Received);
+            finalInfo.SduDataPtr = SomeIp_TpRxBuffer;
+            finalInfo.SduMetaDataPtr = NULL_PTR;
+            finalInfo.SduLength = frameLen;
+            slot->Active = FALSE;
+            slot->Received = 0U;
+            ++SomeIp_Statistics.TpReassemblies;
+            return SomeIp_RxIndication(SOMEIP_PDU_ID, &finalInfo);
+        }
+    }
     ++SomeIp_Statistics.RxMessages;
     svc = SomeIp_FindServiceByService(hdr.serviceId);
 

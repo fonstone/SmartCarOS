@@ -14,6 +14,9 @@
 #include "IpduM.h"
 #include "SoAd.h"
 #include "SecOC.h"
+#include "CanNm.h"
+#include "UdpNm.h"
+#include "J1939Dcm.h"
 
 /** @brief 路由方向。 */
 #define PDUR_DIR_TX         ((uint8)0U)
@@ -107,6 +110,8 @@ static const PduR_RouteConfigType PduR_RouteConfigs[] = {
 static PduR_SrcRouteRuntimeType PduR_SourceRoutes[BSW_CFG_PDUR_MAX_PDU];
 static PduR_TpBufferType PduR_TpBuffers[PDUR_TP_BUFFER_COUNT];
 static boolean PduR_RoutingEnabled[BSW_CFG_PDUR_MAX_PDU];
+static PduR_OwnerType PduR_SourceOwners[BSW_CFG_PDUR_MAX_PDU];
+static PduIdType PduR_SourceOwnerHandles[BSW_CFG_PDUR_MAX_PDU];
 static PduR_StatisticsType PduR_Statistics;
 static uint8 PduR_GatewayBuffer[PDUR_GATEWAY_BUFFER_SIZE];
 static boolean PduR_Initialized;
@@ -332,8 +337,38 @@ static PduIdType PduR_ResolveTpSource(PduIdType id, PduR_DestType lowerTarget)
     return id;
 }
 
+static void PduR_DispatchConfirmation(PduIdType src, Std_ReturnType result)
+{
+    PduR_OwnerType owner;
+    PduIdType handle;
+
+    if (src >= (PduIdType)BSW_CFG_PDUR_MAX_PDU) {
+        return;
+    }
+    owner = PduR_SourceOwners[src];
+    handle = PduR_SourceOwnerHandles[src];
+    switch (owner) {
+    case PDUR_OWNER_DCM:
+        Dcm_TxConfirmation((PduIdType)handle, result);
+        break;
+    case PDUR_OWNER_CANNM:
+        CanNm_TxConfirmation((PduIdType)handle);
+        break;
+    case PDUR_OWNER_UDPNM:
+        UdpNm_TxConfirmation((PduIdType)handle);
+        break;
+    case PDUR_OWNER_J1939DCM:
+        J1939Dcm_TxConfirmation((PduIdType)handle, result);
+        break;
+    case PDUR_OWNER_COM:
+    default:
+        Com_TxConfirmation(src, result);
+        break;
+    }
+}
+
 /**
- * @brief  由下层确认句柄反查源路由并通知 Com。
+ * @brief  由下层确认句柄反查源路由并按源所有者分发确认。
  */
 static void PduR_ConfirmUpperFromLower(PduR_DestType lowerTarget,
                                        PduIdType lowerId,
@@ -349,7 +384,31 @@ static void PduR_ConfirmUpperFromLower(PduR_DestType lowerTarget,
             if ((route->direction[i] == PDUR_DIR_TX) &&
                 (route->target[i] == lowerTarget) &&
                 (route->destHandleId[i] == lowerId)) {
-                Com_TxConfirmation(src, result);
+                PduR_DispatchConfirmation(src, result);
+                break;
+            }
+        }
+    }
+}
+
+/**
+ * @brief  TP 发送确认按源路由分发（兼容直接以源 PDU 调用）。
+ */
+static void PduR_ConfirmTpFromLower(PduR_DestType lowerTarget, PduIdType lowerId,
+                                    Std_ReturnType result)
+{
+    PduIdType src;
+    uint8 i;
+
+    for (src = 0U; src < (PduIdType)BSW_CFG_PDUR_MAX_PDU; ++src) {
+        const PduR_SrcRouteRuntimeType *route = &PduR_SourceRoutes[src];
+
+        for (i = 0U; i < route->count; ++i) {
+            if ((route->direction[i] == PDUR_DIR_TX) &&
+                (route->target[i] == lowerTarget) &&
+                ((route->destHandleId[i] == lowerId) || (src == lowerId))) {
+                PduR_DispatchConfirmation(src, result);
+                break;
             }
         }
     }
@@ -390,6 +449,22 @@ void PduR_Init(void)
     for (i = 0U; i < (PduIdType)BSW_CFG_PDUR_MAX_PDU; ++i) {
         PduR_SourceRoutes[i].count = 0U;
         PduR_RoutingEnabled[i] = TRUE;
+        PduR_SourceOwners[i] = PDUR_OWNER_COM;
+        PduR_SourceOwnerHandles[i] = i;
+    }
+    if ((PduIdType)BSW_CFG_PDUR_MAX_PDU > 6U) {
+        PduR_SourceOwners[6] = PDUR_OWNER_DCM;
+        PduR_SourceOwnerHandles[6] = 6U;
+    }
+    if ((PduIdType)BSW_CFG_PDUR_MAX_PDU > 17U) {
+        PduR_SourceOwners[16] = PDUR_OWNER_UDPNM;
+        PduR_SourceOwnerHandles[16] = 0U;
+        PduR_SourceOwners[17] = PDUR_OWNER_UDPNM;
+        PduR_SourceOwnerHandles[17] = 1U;
+        PduR_SourceOwners[18] = PDUR_OWNER_CANNM;
+        PduR_SourceOwnerHandles[18] = 0U;
+        PduR_SourceOwners[19] = PDUR_OWNER_CANNM;
+        PduR_SourceOwnerHandles[19] = 1U;
     }
     for (r = 0U; r < PDUR_NUM_ROUTE_CONFIGS; ++r) {
         const PduR_RouteConfigType *cfg = &PduR_RouteConfigs[r];
@@ -722,8 +797,9 @@ void PduR_CanTpTxConfirmation(PduIdType id, NotifResultType result)
 {
     PduR_TpBufferType *buffer;
     uint8 i;
+    Std_ReturnType status;
 
-    (void)result;
+    status = (result == NTFRSLT_OK) ? E_OK : E_NOT_OK;
     for (i = 0U; i < PDUR_TP_BUFFER_COUNT; ++i) {
         buffer = &PduR_TpBuffers[i];
         if ((buffer->inUse == TRUE) && (buffer->isTx == TRUE) &&
@@ -731,6 +807,7 @@ void PduR_CanTpTxConfirmation(PduIdType id, NotifResultType result)
             buffer->inUse = FALSE;
         }
     }
+    PduR_ConfirmTpFromLower(PDUR_DEST_CANTP, id, status);
 }
 
 BufReq_ReturnType PduR_SoAdStartOfReception(PduIdType id,
@@ -764,7 +841,19 @@ BufReq_ReturnType PduR_SoAdCopyTxData(PduIdType id, const PduInfoType *info,
 
 void PduR_SoAdTpTxConfirmation(PduIdType id, NotifResultType result)
 {
-    PduR_CanTpTxConfirmation(id, result);
+    PduR_TpBufferType *buffer;
+    uint8 i;
+    Std_ReturnType status;
+
+    status = (result == NTFRSLT_OK) ? E_OK : E_NOT_OK;
+    for (i = 0U; i < PDUR_TP_BUFFER_COUNT; ++i) {
+        buffer = &PduR_TpBuffers[i];
+        if ((buffer->inUse == TRUE) && (buffer->isTx == TRUE) &&
+            ((buffer->pduId == id) || (buffer->destId == id))) {
+            buffer->inUse = FALSE;
+        }
+    }
+    PduR_ConfirmTpFromLower(PDUR_DEST_SOAD, id, status);
 }
 
 void PduR_CanIfRxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr)
@@ -828,6 +917,42 @@ Std_ReturnType PduR_EnableRouting(PduIdType srcPdu, boolean enable)
         return E_NOT_OK;
     }
     PduR_RoutingEnabled[srcPdu] = enable;
+    return E_OK;
+}
+
+Std_ReturnType PduR_SetSourceOwner(PduIdType srcPdu, PduR_OwnerType owner,
+                                   PduIdType ownerPduId)
+{
+    if (srcPdu >= (PduIdType)BSW_CFG_PDUR_MAX_PDU) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PDUR, BSW_API_SET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if ((owner != PDUR_OWNER_COM) && (owner != PDUR_OWNER_DCM) &&
+        (owner != PDUR_OWNER_CANNM) && (owner != PDUR_OWNER_UDPNM) &&
+        (owner != PDUR_OWNER_J1939DCM) && (owner != PDUR_OWNER_NONE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PDUR, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    PduR_SourceOwners[srcPdu] = owner;
+    PduR_SourceOwnerHandles[srcPdu] = ownerPduId;
+    return E_OK;
+}
+
+Std_ReturnType PduR_GetSourceOwner(PduIdType srcPdu, PduR_OwnerType *owner,
+                                   PduIdType *ownerPduId)
+{
+    if (srcPdu >= (PduIdType)BSW_CFG_PDUR_MAX_PDU) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PDUR, BSW_API_GET_MODE, BSW_E_PARAM_ID);
+        return E_NOT_OK;
+    }
+    if ((owner == NULL_PTR) || (ownerPduId == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_PDUR, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *owner = PduR_SourceOwners[srcPdu];
+    *ownerPduId = PduR_SourceOwnerHandles[srcPdu];
     return E_OK;
 }
 

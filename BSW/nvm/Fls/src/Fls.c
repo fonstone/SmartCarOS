@@ -69,6 +69,10 @@ static uint8 Fls_Status;
 static uint8 Fls_JobResult;
 /** @brief 首次初始化是否已完成上电擦除建模。 */
 static boolean Fls_PowerOnDone;
+/** @brief 驱动统计。 */
+static Fls_StatisticsType Fls_Statistics;
+/** @brief 驱动是否已初始化。 */
+static boolean Fls_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -143,6 +147,9 @@ static Std_ReturnType Fls_StartJob(uint8 Type, uint32 Address, uint32 Length,
         return E_NOT_OK;
     }
     if (Fls_Status == FLS_BUSY) {
+        if (Fls_Statistics.BusyRejects < 0xFFFFFFFFUL) {
+            ++Fls_Statistics.BusyRejects;
+        }
         return E_NOT_OK;
     }
 
@@ -193,6 +200,19 @@ FLS_WEAK Std_ReturnType Fls_Hal_Write(uint32 Address, const uint8 *Data,
     return E_OK;
 }
 
+FLS_WEAK Std_ReturnType Fls_Hal_GetInfo(Fls_HalInfoType *Info)
+{
+    if (Info == NULL_PTR) {
+        return E_NOT_OK;
+    }
+    Info->SectorSize = FLS_SECTOR_SIZE;
+    Info->SectorCount = FLS_SECTOR_COUNT;
+    Info->EccSupported = 0U;
+    Info->PowerLossSafe = 0U;
+    Info->EccErrorCount = 0U;
+    return E_OK;
+}
+
 FLS_WEAK Std_ReturnType Fls_Hal_Erase(uint32 Address, uint32 Length)
 {
     if (!Fls_IsEraseRangeValid(Address, Length)) {
@@ -217,6 +237,17 @@ void Fls_Init(void)
     Fls_Job.WritePtr = NULL_PTR;
     Fls_Status = FLS_IDLE;
     Fls_JobResult = FLS_JOB_OK;
+
+    if (Fls_PowerOnDone == FALSE) {
+        Fls_Statistics.ReadJobs = 0UL;
+        Fls_Statistics.WriteJobs = 0UL;
+        Fls_Statistics.EraseJobs = 0UL;
+        Fls_Statistics.FailedJobs = 0UL;
+        Fls_Statistics.EccErrors = 0UL;
+        Fls_Statistics.BusyRejects = 0UL;
+        Fls_Statistics.PowerLossEvents = 0UL;
+    }
+    Fls_Initialized = TRUE;
 }
 
 void Fls_DeInit(void)
@@ -226,6 +257,7 @@ void Fls_DeInit(void)
     Fls_Job.WritePtr = NULL_PTR;
     Fls_Status = FLS_UNINIT;
     Fls_JobResult = FLS_JOB_FAILED;
+    Fls_Initialized = FALSE;
 }
 
 Std_ReturnType Fls_Read(uint32 Address, uint8 *Data, uint32 Length)
@@ -320,14 +352,49 @@ void Fls_MainFunction(void)
             break;
         }
 
+        if (Fls_Job.Type == FLS_JOBTYPE_READ) {
+            ++Fls_Statistics.ReadJobs;
+        } else if (Fls_Job.Type == FLS_JOBTYPE_WRITE) {
+            ++Fls_Statistics.WriteJobs;
+        } else {
+            ++Fls_Statistics.EraseJobs;
+        }
+
         if (result == E_OK) {
             Fls_Job.State = FLS_STATE_ACTIVE;
         } else {
+            ++Fls_Statistics.FailedJobs;
             Fls_Complete(FLS_JOB_FAILED);
         }
     } else {
         Fls_Complete(FLS_JOB_OK);
     }
+}
+
+Std_ReturnType Fls_GetStatistics(Fls_StatisticsType *Stats)
+{
+    if (Fls_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FLS, BSW_API_GET_MODE, BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (Stats == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_FLS, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *Stats = Fls_Statistics;
+    return E_OK;
+}
+
+void Fls_ResetStatistics(void)
+{
+    Fls_Statistics.ReadJobs = 0UL;
+    Fls_Statistics.WriteJobs = 0UL;
+    Fls_Statistics.EraseJobs = 0UL;
+    Fls_Statistics.FailedJobs = 0UL;
+    Fls_Statistics.EccErrors = 0UL;
+    Fls_Statistics.BusyRejects = 0UL;
+    Fls_Statistics.PowerLossEvents = 0UL;
 }
 
 void Fls_GetVersionInfo(Std_VersionInfoType *VersionInfo)

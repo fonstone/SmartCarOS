@@ -69,6 +69,13 @@ void OsekNM_RxIndication(PduIdType RxPduId, const PduInfoType *PduInfoPtr);
 void OsekNM_TxConfirmation(PduIdType TxPduId);
 Std_ReturnType OsekNM_GetPduData(uint8 channel, uint8 *data, uint8 *length);
 Std_ReturnType OsekNM_GetStatistics(OsekNM_StatisticsType *stats);
+/** @brief 设置通道映射（ComM 通道、PduR 与 CanIf 发送 PDU）。 */
+Std_ReturnType OsekNM_SetChannelMapping(uint8 channel, uint8 comChannel,
+                                        PduIdType pduRId, PduIdType canIfId);
+/** @brief 读取通道映射。 */
+Std_ReturnType OsekNM_GetChannelMapping(uint8 channel, uint8 *comChannel,
+                                        PduIdType *pduRId, PduIdType *canIfId,
+                                        boolean *valid);
 void OsekNM_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
 /** @brief 目标板 HAL：发送 OSEK NM 帧（弱符号，默认成功）。 */

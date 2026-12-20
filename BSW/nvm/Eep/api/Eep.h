@@ -17,8 +17,8 @@
 extern "C" {
 #endif
 
-/** @brief 模拟 EEPROM 容量（字节）。 */
-#define EEP_TOTAL_SIZE          ((uint32)2048U)
+/** @brief 模拟 EEPROM 容量（字节，支持配置覆盖）。 */
+#define EEP_TOTAL_SIZE          ((uint32)BSW_CFG_EEP_TOTAL_SIZE)
 /** @brief 模拟 EEPROM 基地址。 */
 #define EEP_BASE_ADDRESS        ((uint32)0x00000000U)
 
@@ -37,6 +37,16 @@ extern "C" {
 #define EEP_JOB_FAILED          ((uint8)2U)
 /** @brief 作业被取消。 */
 #define EEP_JOB_CANCELED        ((uint8)3U)
+
+/** @brief EEPROM 驱动健康与访问统计。 */
+typedef struct Eep_StatisticsType_tag {
+    uint32 Reads;
+    uint32 Writes;
+    uint32 Erases;
+    uint32 FailedOps;
+    uint32 WriteProtectedRejects;
+    uint32 EccErrors;
+} Eep_StatisticsType;
 
 /**
  * @brief  初始化 EEPROM 驱动。
@@ -91,6 +101,28 @@ uint8 Eep_GetJobResult(void);
  * @param  VersionInfo 输出缓冲区。
  */
 void Eep_GetVersionInfo(Std_VersionInfoType *VersionInfo);
+
+/** @brief 目标 HAL 介质信息。 */
+typedef struct Eep_HalInfoType_tag {
+    uint32 TotalSize;
+    uint8  EccSupported;
+    uint8  WriteProtected;
+    uint32 EccErrorCount;
+    uint32 WriteCycleCount;
+} Eep_HalInfoType;
+
+/**
+ * @brief  弱 HAL 钩子：查询目标 EEPROM 介质信息。
+ * @return E_OK 表示查询成功。
+ */
+Std_ReturnType Eep_Hal_GetInfo(Eep_HalInfoType *Info);
+
+/**
+ * @brief  读取 EEPROM 统计。
+ */
+Std_ReturnType Eep_GetStatistics(Eep_StatisticsType *Stats);
+/** @brief 清零 EEPROM 统计。 */
+void Eep_ResetStatistics(void);
 
 /**
  * @brief  弱 HAL 钩子：从 EEPROM 读取数据。

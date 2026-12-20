@@ -6,6 +6,7 @@
 #include "OsekNM.h"
 #include "CanIf.h"
 #include "ComM.h"
+#include "PduR.h"
 #include "Det.h"
 
 typedef struct OsekNM_ChannelType_tag {
@@ -29,7 +30,15 @@ typedef struct OsekNM_ChannelType_tag {
 #define LIB_START_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
+typedef struct OsekNM_ChannelMapType_tag {
+    uint8     comChannel;
+    PduIdType pduRId;
+    PduIdType canIfId;
+    boolean   valid;
+} OsekNM_ChannelMapType;
+
 static OsekNM_ChannelType OsekNM_Channels[OSEKNM_NUM_CHANNELS];
+static OsekNM_ChannelMapType OsekNM_ChannelMap[OSEKNM_NUM_CHANNELS];
 static OsekNM_StatisticsType OsekNM_Statistics;
 static boolean OsekNM_ComActive[OSEKNM_NUM_CHANNELS];
 static boolean OsekNM_Initialized;
@@ -56,26 +65,42 @@ OSEKNM_WEAK Std_ReturnType OsekNM_Hal_Transmit(uint8 channel,
     return E_OK;
 }
 
+static uint32 OsekNM_Cycles(uint16 legacyCycles)
+{
+    uint32 period = (uint32)BSW_CFG_MAIN_FUNCTION_PERIOD_MS;
+    uint32 ms = (uint32)legacyCycles * 10UL;
+    uint32 cycles;
+
+    if (period == 0UL) {
+        period = 1UL;
+    }
+    cycles = (ms + period - 1UL) / period;
+    return (cycles == 0UL) ? 1UL : cycles;
+}
+
 static void OsekNM_ComNetworkMode(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_NetworkMode(channel);
+    if ((OsekNM_ChannelMap[channel].valid != FALSE) &&
+        (OsekNM_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_NetworkMode(OsekNM_ChannelMap[channel].comChannel);
         OsekNM_ComActive[channel] = TRUE;
     }
 }
 
 static void OsekNM_ComPrepareBusSleep(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_PrepareBusSleepMode(channel);
+    if ((OsekNM_ChannelMap[channel].valid != FALSE) &&
+        (OsekNM_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_PrepareBusSleepMode(OsekNM_ChannelMap[channel].comChannel);
         OsekNM_ComActive[channel] = TRUE;
     }
 }
 
 static void OsekNM_ComBusSleep(uint8 channel)
 {
-    if (channel < 2U) {
-        ComM_Nm_BusSleepMode(channel);
+    if ((OsekNM_ChannelMap[channel].valid != FALSE) &&
+        (OsekNM_ChannelMap[channel].comChannel < 2U)) {
+        ComM_Nm_BusSleepMode(OsekNM_ChannelMap[channel].comChannel);
         OsekNM_ComActive[channel] = FALSE;
     }
 }
@@ -96,16 +121,23 @@ static void OsekNM_SendRing(uint8 channel)
 {
     OsekNM_ChannelType *nm = &OsekNM_Channels[channel];
     PduInfoType info;
-    PduIdType pduId = (PduIdType)(OSEKNM_NM_PDU_BASE + (PduIdType)channel);
-    Std_ReturnType ret;
+    Std_ReturnType ret = E_NOT_OK;
 
     OsekNM_BuildPdu(channel);
+    if (OsekNM_ChannelMap[channel].valid == FALSE) {
+        return;
+    }
     info.SduDataPtr = nm->pdu;
     info.SduMetaDataPtr = NULL_PTR;
     info.SduLength = (PduLengthType)OSEKNM_FRAME_LENGTH;
-    ret = E_NOT_OK;
-    if (CanIf_IsInitialized() == TRUE) {
-        ret = CanIf_Transmit(pduId, &info);
+    if ((OsekNM_ChannelMap[channel].pduRId != (PduIdType)0xFFFFU) &&
+        (PduR_IsInitialized() == TRUE)) {
+        ret = PduR_Transmit(OsekNM_ChannelMap[channel].pduRId, &info);
+    }
+    if ((ret != E_OK) &&
+        (OsekNM_ChannelMap[channel].canIfId != (PduIdType)0xFFFFU) &&
+        (CanIf_IsInitialized() == TRUE)) {
+        ret = CanIf_Transmit(OsekNM_ChannelMap[channel].canIfId, &info);
     }
     if (ret != E_OK) {
         ret = OsekNM_Hal_Transmit(channel, nm->pdu, OSEKNM_FRAME_LENGTH);
@@ -148,6 +180,14 @@ void OsekNM_Init(void)
             OsekNM_Channels[ch].pdu[i] = 0U;
         }
         OsekNM_BuildPdu(ch);
+        OsekNM_ChannelMap[ch].comChannel = ch;
+        OsekNM_ChannelMap[ch].pduRId = (ch < 2U)
+            ? (PduIdType)(OSEKNM_NM_PDU_BASE + (PduIdType)ch)
+            : (PduIdType)0xFFFFU;
+        OsekNM_ChannelMap[ch].canIfId = (ch < 2U)
+            ? (PduIdType)(OSEKNM_NM_PDU_BASE + (PduIdType)ch)
+            : (PduIdType)0xFFFFU;
+        OsekNM_ChannelMap[ch].valid = (ch < 2U) ? TRUE : FALSE;
     }
     OsekNM_Statistics.TxFrames = 0UL;
     OsekNM_Statistics.RxFrames = 0UL;
@@ -194,7 +234,8 @@ void OsekNM_MainFunction(void)
             if ((nm->networkRequested == TRUE) ||
                 (nm->ringMessage == TRUE)) {
                 nm->timeoutTimer = 0U;
-            } else if (++nm->timeoutTimer >= OSEKNM_TIMEOUT_CYCLES) {
+            } else if (++nm->timeoutTimer >=
+                       (uint16)OsekNM_Cycles(OSEKNM_TIMEOUT_CYCLES)) {
                 nm->state = OSEKNM_STATE_READY_SLEEP;
                 nm->sleepTimer = 0U;
                 break;
@@ -204,7 +245,8 @@ void OsekNM_MainFunction(void)
             if (nm->mode == OSEKNM_MODE_RING) {
                 if (nm->tokenHeld == FALSE) {
                     ++nm->tokenTimer;
-                    if (nm->tokenTimer >= OSEKNM_TOKEN_TIMEOUT_CYCLES) {
+                    if (nm->tokenTimer >=
+                        (uint16)OsekNM_Cycles(OSEKNM_TOKEN_TIMEOUT_CYCLES)) {
                         nm->tokenHeld = TRUE;
                         nm->tokenTimer = 0U;
                         ++OsekNM_Statistics.TokenLostRecovered;
@@ -218,14 +260,16 @@ void OsekNM_MainFunction(void)
             if (nm->tokenHeld == TRUE) {
                 if (nm->repeatCounter > 0U) {
                     ++nm->repeatTimer;
-                    if (nm->repeatTimer >= OSEKNM_REPEAT_CYCLES) {
+                    if (nm->repeatTimer >=
+                        (uint16)OsekNM_Cycles(OSEKNM_REPEAT_CYCLES)) {
                         nm->repeatTimer = 0U;
                         OsekNM_SendRing(ch);
                         --nm->repeatCounter;
                     }
                 } else {
                     ++nm->cycleTimer;
-                    if (nm->cycleTimer >= OSEKNM_CYCLE_CYCLES) {
+                    if (nm->cycleTimer >=
+                        (uint16)OsekNM_Cycles(OSEKNM_CYCLE_CYCLES)) {
                         nm->cycleTimer = 0U;
                         OsekNM_SendRing(ch);
                     }
@@ -252,7 +296,8 @@ void OsekNM_MainFunction(void)
                     /* 保留 RX 已置位的令牌标志。 */
                 }
                 OsekNM_ComNetworkMode(ch);
-            } else if (++nm->sleepTimer >= OSEKNM_WAIT_SLEEP_CYCLES) {
+            } else if (++nm->sleepTimer >=
+                       (uint16)OsekNM_Cycles(OSEKNM_WAIT_SLEEP_CYCLES)) {
                 nm->state = OSEKNM_STATE_PREPARE_BUS_SLEEP;
             } else {
                 /* 保持 READY_SLEEP。 */
@@ -483,6 +528,44 @@ Std_ReturnType OsekNM_GetStatistics(OsekNM_StatisticsType *stats)
         return E_NOT_OK;
     }
     *stats = OsekNM_Statistics;
+    return E_OK;
+}
+
+Std_ReturnType OsekNM_SetChannelMapping(uint8 channel, uint8 comChannel,
+                                        PduIdType pduRId, PduIdType canIfId)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS) || (comChannel >= 2U) ||
+        (pduRId == (PduIdType)0xFFFFU) || (canIfId == (PduIdType)0xFFFFU)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_OSEKNM, BSW_API_SET_MODE,
+                       (channel >= OSEKNM_NUM_CHANNELS) ? BSW_E_PARAM_ID
+                                                        : BSW_E_PARAM_VALUE);
+        return E_NOT_OK;
+    }
+    OsekNM_ChannelMap[channel].comChannel = comChannel;
+    OsekNM_ChannelMap[channel].pduRId = pduRId;
+    OsekNM_ChannelMap[channel].canIfId = canIfId;
+    OsekNM_ChannelMap[channel].valid = TRUE;
+    return E_OK;
+}
+
+Std_ReturnType OsekNM_GetChannelMapping(uint8 channel, uint8 *comChannel,
+                                        PduIdType *pduRId, PduIdType *canIfId,
+                                        boolean *valid)
+{
+    if ((OsekNM_Initialized == FALSE) ||
+        (channel >= OSEKNM_NUM_CHANNELS) || (comChannel == NULL_PTR) ||
+        (pduRId == NULL_PTR) || (canIfId == NULL_PTR) ||
+        (valid == NULL_PTR)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_OSEKNM, BSW_API_GET_MODE,
+                       (OsekNM_Initialized == FALSE) ? BSW_E_PARAM_UNINIT
+                                                     : BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *comChannel = OsekNM_ChannelMap[channel].comChannel;
+    *pduRId = OsekNM_ChannelMap[channel].pduRId;
+    *canIfId = OsekNM_ChannelMap[channel].canIfId;
+    *valid = OsekNM_ChannelMap[channel].valid;
     return E_OK;
 }
 
