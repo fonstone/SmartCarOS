@@ -40,6 +40,9 @@ gcc -std=c99 -I LIB/libc -I LIB/bmc -I LIB/MemMap \
   256-entry ring/ORTI, DFX dump/stack trace/CRC snapshot, stack contexts,
   protection policies/reentry and hook registration.
 - `test_bsw_dfx.c` — Scm DLT/Dem/XCP/NvM DFX integration and persistence.
+- `test_bsw_services.c` — K1–K4 BSW services: EcuM state/wakeup/sleep, BswM
+  rule priority/edge/multi-requester, StbM/Tm/IoHwAb, WdgM supervisors,
+  Common utilities, Dfs files/permissions and Det per-module counting.
 - `test_deferred_items.c` — deferred TCP/IPv6/TLS/TP/RTPS/gPTP/storage/Vbl items.
 - `crypto_selftest.c` — standalone crypto/security suite (AES-CMAC, SHA-256,
   CTR, KeyM/CryIf/Csm, Fvm, SecOC, IdsM, E2E). It has its own `main` and is

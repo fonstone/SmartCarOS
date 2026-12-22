@@ -19,6 +19,7 @@ void run_deferred_items_tests(void);
 void run_os_startup_tests(void);
 void run_os_extension_tests(void);
 void run_bsw_dfx_tests(void);
+void run_bsw_services_tests(void);
 
 int main(void)
 {
@@ -33,6 +34,7 @@ int main(void)
     run_os_startup_tests();
     run_os_extension_tests();
     run_bsw_dfx_tests();
+    run_bsw_services_tests();
 
     printf("\n%d tests, %d failure(s)\n", Test_Total, Test_Failed);
     return (Test_Failed == 0) ? 0 : 1;

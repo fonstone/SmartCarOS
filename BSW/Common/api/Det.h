@@ -26,6 +26,8 @@ typedef struct Det_ErrorEntryType_tag {
     uint32 Count;
 } Det_ErrorEntryType;
 
+#define DET_MAX_MODULE_NUM      ((uint16)128U)
+
 /** @brief 用户回调原型。 */
 typedef void (*Det_CallbackType)(uint16 ModuleId, uint8 InstanceId,
                                  uint8 ApiId, uint8 ErrorId);
@@ -64,10 +66,27 @@ Std_ReturnType Det_ReportTransientFault(uint16 ModuleId, uint8 InstanceId,
  */
 void Det_SetCallback(Det_CallbackType callback);
 
-/**
- * @brief  读取累计错误次数。
- */
-uint32 Det_GetErrorCount(void);
+/** @brief 规范兼容命名：注册用户回调。 */
+void Det_RegisterCallback(Det_CallbackType callback);
+
+/** @brief 读取累计错误次数（全部模块）。 */
+uint32 Det_GetErrorCountAll(void);
+
+/** @brief 读取指定模块累计错误次数。 */
+uint32 Det_GetModuleErrorCount(uint16 ModuleId);
+
+/* 兼容 0 参数（全部）与 1 参数（按模块）的规范函数名。 */
+#define DET_COUNT_PICK(_1, _2, NAME, ...) NAME
+#define DET_COUNT_ZERO(all) all()
+#define DET_COUNT_ONE(all, arg) Det_GetModuleErrorCount(arg)
+#define DET_COUNT_DISPATCH(...) \
+    DET_COUNT_PICK(__VA_ARGS__, DET_COUNT_ONE, DET_COUNT_ZERO)(__VA_ARGS__)
+#define Det_GetErrorCount(...) \
+    DET_COUNT_DISPATCH(Det_GetErrorCountAll __VA_OPT__(,) __VA_ARGS__)
+
+/** @brief 弱 DFX 记录钩子（目标集成可覆盖）。 */
+void Det_Hal_DfxRecord(uint16 ModuleId, uint8 InstanceId,
+                       uint8 ApiId, uint8 ErrorId);
 
 /**
  * @brief  读取最近一条错误。

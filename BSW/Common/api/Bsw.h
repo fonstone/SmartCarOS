@@ -13,6 +13,7 @@
 #include "Compiler.h"
 #include "ComStack_Types.h"
 #include "Bsw_Config.h"
+#include "Bsw_Common.h"
 #include "Det.h"
 #include "SchM.h"
 

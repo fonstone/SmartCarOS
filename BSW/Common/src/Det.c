@@ -12,6 +12,7 @@
 #include "Lib_MemMap.h"
 
 static Det_ErrorEntryType Det_ErrorLog[DET_LOG_SIZE];
+static uint32 Det_ModuleCounts[DET_MAX_MODULE_NUM];
 static uint8 Det_WriteIndex;
 static uint8 Det_EntryCount;
 static uint32 Det_TotalErrors;
@@ -20,6 +21,12 @@ static Det_CallbackType Det_Callback;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
+
+#if defined(__GNUC__)
+#define DET_WEAK    __attribute__((weak))
+#else
+#define DET_WEAK
+#endif
 
 /**
  * @brief  记录一条错误（内部）。
@@ -61,6 +68,20 @@ static void Det_Record(uint16 ModuleId, uint8 InstanceId, uint8 ApiId, uint8 Err
     if (Det_TotalErrors < (uint32)0xFFFFFFFFUL) {
         ++Det_TotalErrors;
     }
+    if (ModuleId < DET_MAX_MODULE_NUM) {
+        if (Det_ModuleCounts[ModuleId] < (uint32)0xFFFFFFFFUL) {
+            ++Det_ModuleCounts[ModuleId];
+        }
+    }
+}
+
+DET_WEAK void Det_Hal_DfxRecord(uint16 ModuleId, uint8 InstanceId,
+                                uint8 ApiId, uint8 ErrorId)
+{
+    (void)ModuleId;
+    (void)InstanceId;
+    (void)ApiId;
+    (void)ErrorId;
 }
 
 void Det_Init(void)
@@ -74,6 +95,9 @@ void Det_Init(void)
         Det_ErrorLog[i].ErrorId = 0U;
         Det_ErrorLog[i].reserved = 0U;
         Det_ErrorLog[i].Count = 0UL;
+    }
+    for (i = 0U; i < (uint8)DET_MAX_MODULE_NUM; ++i) {
+        Det_ModuleCounts[i] = 0UL;
     }
 
     Det_WriteIndex = 0U;
@@ -97,6 +121,7 @@ Std_ReturnType Det_ReportError(uint16 ModuleId, uint8 InstanceId,
     }
 
     Det_Record(ModuleId, InstanceId, ApiId, ErrorId);
+    Det_Hal_DfxRecord(ModuleId, InstanceId, ApiId, ErrorId);
 
     if (Det_Callback != NULL_PTR) {
         Det_Callback(ModuleId, InstanceId, ApiId, ErrorId);
@@ -129,9 +154,22 @@ void Det_SetCallback(Det_CallbackType callback)
     Det_Callback = callback;
 }
 
-uint32 Det_GetErrorCount(void)
+void Det_RegisterCallback(Det_CallbackType callback)
+{
+    Det_SetCallback(callback);
+}
+
+uint32 Det_GetErrorCountAll(void)
 {
     return Det_TotalErrors;
+}
+
+uint32 Det_GetModuleErrorCount(uint16 ModuleId)
+{
+    if (ModuleId >= DET_MAX_MODULE_NUM) {
+        return 0UL;
+    }
+    return Det_ModuleCounts[ModuleId];
 }
 
 boolean Det_GetLastError(Det_ErrorEntryType *entry)

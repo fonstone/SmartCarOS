@@ -1,6 +1,7 @@
 /**
  * @file    EcuM.c
- * @brief   EcuM 实现：初始化时序 + RUN/POST_RUN 仲裁 + 关机。
+ * @brief   EcuM implementation: staged PreOS/StartOS/PostOS initialization,
+ *          RUN/POST_RUN arbitration, wakeup and sleep/shutdown flow.
  */
 
 #include "EcuM.h"
@@ -75,6 +76,7 @@
 #include "IoHwAb.h"
 #include "Xcp.h"
 #include "Scm.h"
+#include "Dfs.h"
 
 #define LIB_START_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -82,33 +84,65 @@
 static EcuM_StateType EcuM_State;
 static uint8 EcuM_RunRequests;
 static uint8 EcuM_PostRunRequests;
+static boolean EcuM_RunRequest;
 static EcuM_ShutdownTargetType EcuM_ShutdownTarget;
 static uint8 EcuM_ShutdownMode;
-static EcuM_WakeupSourceType EcuM_SelectedWakeupSources;
+static EcuM_WakeupSourceType EcuM_WakeupSourceMask;
+static EcuM_WakeupSourceType EcuM_WakeupValidMask;
 static boolean EcuM_Initialized;
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
 
-/**
- * @brief  检查用户号合法性。
- */
+#define LIB_START_SEC_CODE
+#include "Lib_MemMap.h"
+
+#if defined(__GNUC__)
+#define ECUM_WEAK   __attribute__((weak))
+#else
+#define ECUM_WEAK
+#endif
+
 static boolean EcuM_IsUserValid(uint8 user)
 {
     return (user < ECUM_MAX_USERS) ? TRUE : FALSE;
 }
 
-void EcuM_Init(void)
+ECUM_WEAK void EcuM_Hal_StartOS(void)
+{
+}
+
+ECUM_WEAK void EcuM_Hal_EnterSleep(void)
+{
+}
+
+ECUM_WEAK void EcuM_Hal_ExitSleep(void)
+{
+}
+
+ECUM_WEAK void EcuM_Hal_SetPeripheralClock(boolean enable)
+{
+    (void)enable;
+}
+
+static void EcuM_WaitNvM(void)
+{
+    uint16 i;
+
+    for (i = 0U; i < (uint16)512U; ++i) {
+        NvM_MainFunction();
+    }
+}
+
+void EcuM_Init_PreOS(void)
 {
     Det_Init();
 
-    /* MCAL：GPIO/ADC/SPI/定时器先就绪。 */
     Dio_Init();
     Adc_Init();
     Spi_Init();
     Gpt_Init();
 
-    /* 存储栈：Fls/Eep → Fee/Ea → MemIf → NvM → Vbl。 */
     (void)Fls_Init();
     (void)Eep_Init();
     (void)Fee_Init();
@@ -116,26 +150,44 @@ void EcuM_Init(void)
     (void)MemIf_Init();
     (void)NvM_Init();
     Vbl_Init();
+    (void)NvM_ReadAll();
 
-    /* 安全栈：算法 → 密钥 → 接口 → 服务 → 新鲜度/安全报文/入侵检测/E2E。 */
-    Crypto_Init();
-    KeyM_Init();
-    CryIf_Init();
-    Csm_Init();
-    Fvm_Init();
-    SecOC_Init();
-    IdsM_Init();
-    E2E_Init();
+    Dfs_Init();
+    WdgM_Init();
+    IoHwAb_Init();
+    Tm_Init();
+    StbM_Init();
 
-    /* 通信核心：路由 → Com → 复用/转换 → 模式管理。 */
-    (void)PduR_Init();
-    (void)Com_Init();
-    (void)IpduM_Init();
-    (void)ComXf_Init();
-    (void)ComM_Init();
-    (void)Pnc_Init();
+    EcuM_RunRequests = 0U;
+    EcuM_PostRunRequests = 0U;
+    EcuM_RunRequest = FALSE;
+    EcuM_State = ECUM_STATE_PRE_OS;
+    EcuM_Initialized = TRUE;
+}
 
-    /* CAN：控制器 → 收发器 → 接口 → 状态机 → 传输层 → NM/时间同步。 */
+void EcuM_StartOS(void)
+{
+    if ((EcuM_Initialized == FALSE) ||
+        (EcuM_State != ECUM_STATE_PRE_OS)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_STATE);
+        return;
+    }
+    EcuM_State = ECUM_STATE_START_OS;
+    EcuM_Hal_StartOS();
+}
+
+void EcuM_Init_PostOS(void)
+{
+    if (EcuM_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_INIT,
+                       BSW_E_PARAM_UNINIT);
+        return;
+    }
+
+    EcuM_State = ECUM_STATE_POST_OS;
+
+    /* 1. Communication stack: buses, interfaces, transport, signal layers. */
     Can_Init();
     CanTrcv_Init();
     (void)CanIf_Init();
@@ -143,16 +195,12 @@ void EcuM_Init(void)
     (void)CanTp_Init();
     (void)CanNm_Init();
     CanTSyn_Init();
-
-    /* LIN：控制器 → 收发器 → 接口 → 状态机 → 传输层 → NM。 */
     Lin_Init();
     LinTrcv_Init();
     LinIf_Init();
     LinSM_Init();
     LinTp_Init();
     LinNm_Init();
-
-    /* 以太网：控制器 → 接口 → 状态机 → 时间同步/转发 → 协议栈。 */
     Eth_Init();
     EthIf_Init();
     EthSM_Init();
@@ -163,9 +211,6 @@ void EcuM_Init(void)
     SomeIp_Init();
     LdCom_Init();
     Dds_Init();
-    DoIP_Init();
-
-    /* 网络管理与 J1939。 */
     Nm_Init();
     UdpNm_Init();
     J1939Nm_Init();
@@ -173,104 +218,159 @@ void EcuM_Init(void)
     OsekNM_Init();
     J1939Tp_Init();
     HsTp_Init();
+    (void)PduR_Init();
+    (void)Com_Init();
+    (void)IpduM_Init();
+    (void)ComXf_Init();
+    (void)ComM_Init();
+    (void)Pnc_Init();
+    BswM_Init();
 
-    /* 诊断与服务层。 */
+    /* 2. Diagnostics and fault management. */
+    (void)Dem_Init();
     Dcm_Init();
+    DoIP_Init();
     FiM_Init();
     Dlt_Init();
     J1939Dcm_Init();
-    WdgM_Init();
-    StbM_Init();
-    Tm_Init();
-    IoHwAb_Init();
-    BswM_Init();
 
-    /* 标定与监控。 */
+    /* 3. Security and crypto. */
+    Crypto_Init();
+    KeyM_Init();
+    CryIf_Init();
+    Csm_Init();
+    Fvm_Init();
+    SecOC_Init();
+    IdsM_Init();
+    E2E_Init();
+
+    /* 4. Calibration and monitoring. */
     Xcp_Init();
     Scm_Init();
     (void)Scm_BindXcp();
 
     (void)SchM_Init();
     Det_Start();
+    (void)ComM_RequestComMode(0U, COMM_FULL_COMMUNICATION);
 
-    EcuM_RunRequests = 0U;
-    EcuM_PostRunRequests = 0U;
+    EcuM_RunRequest = TRUE;
+    EcuM_State = ECUM_STATE_RUN;
+}
+
+void EcuM_Init(void)
+{
+    EcuM_Initialized = FALSE;
+    EcuM_WakeupSourceMask = 0UL;
+    EcuM_WakeupValidMask = 0UL;
     EcuM_ShutdownTarget = ECUM_SHUTDOWN_TARGET_OFF;
     EcuM_ShutdownMode = 0U;
-    EcuM_SelectedWakeupSources = 0UL;
-    EcuM_State = ECUM_STATE_STARTUP;
-    EcuM_Initialized = TRUE;
+    EcuM_State = ECUM_STATE_OFF;
+
+    EcuM_Init_PreOS();
+    EcuM_StartOS();
+    EcuM_Init_PostOS();
 }
 
 void EcuM_StartupTwo(void)
 {
     if (EcuM_Initialized == FALSE) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_INIT, BSW_E_PARAM_UNINIT);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_INIT,
+                       BSW_E_PARAM_UNINIT);
         return;
     }
 
-    /* PostOS：Dem 初始化会触发 DTC 块 ReadAll。 */
     (void)Dem_Init();
     (void)NvM_ReadAll();
 }
 
 void EcuM_MainFunction(void)
 {
+    boolean runActive;
+
     if (EcuM_Initialized == FALSE) {
         return;
     }
 
-    if ((EcuM_RunRequests != 0U) && (EcuM_State != ECUM_STATE_RUN)) {
+    runActive = ((EcuM_RunRequest != FALSE) ||
+                 (EcuM_RunRequests != 0U)) ? TRUE : FALSE;
+
+    if ((runActive == TRUE) &&
+        ((EcuM_State == ECUM_STATE_POST_RUN) ||
+         (EcuM_State == ECUM_STATE_POST_OS))) {
         EcuM_State = ECUM_STATE_RUN;
-        (void)BswM_RequestMode(0U, 1U);   /* RUN 模式 */
-    } else if ((EcuM_RunRequests == 0U) && (EcuM_PostRunRequests != 0U) &&
+        (void)BswM_RequestMode(BSWM_MODE_RUN, TRUE);
+    } else if ((runActive == FALSE) && (EcuM_PostRunRequests != 0U) &&
                (EcuM_State == ECUM_STATE_RUN)) {
         EcuM_State = ECUM_STATE_POST_RUN;
-    } else if ((EcuM_RunRequests == 0U) && (EcuM_PostRunRequests == 0U) &&
+        (void)BswM_RequestMode(BSWM_MODE_POST_RUN, TRUE);
+    } else if ((runActive == FALSE) && (EcuM_PostRunRequests == 0U) &&
                (EcuM_State == ECUM_STATE_POST_RUN)) {
         (void)EcuM_GoDown(0U);
     } else {
-        /* 无状态变化。 */
+        /* No state transition required. */
     }
 }
 
-Std_ReturnType EcuM_RequestRUN(uint8 user)
+Std_ReturnType EcuM_RequestRUN_User(uint8 user)
 {
     if (EcuM_IsUserValid(user) == FALSE) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     EcuM_RunRequests = (uint8)(EcuM_RunRequests | (uint8)(1U << user));
+    EcuM_RunRequest = TRUE;
     return E_OK;
 }
 
-Std_ReturnType EcuM_ReleaseRUN(uint8 user)
+Std_ReturnType EcuM_ReleaseRUN_User(uint8 user)
 {
     if (EcuM_IsUserValid(user) == FALSE) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
-    EcuM_RunRequests = (uint8)(EcuM_RunRequests & (uint8)~(uint8)(1U << user));
+    EcuM_RunRequests = (uint8)(EcuM_RunRequests &
+                               (uint8)~(uint8)(1U << user));
+    if (EcuM_RunRequests == 0U) {
+        EcuM_RunRequest = FALSE;
+    }
+    return E_OK;
+}
+
+Std_ReturnType EcuM_RequestRUN_Default(void)
+{
+    EcuM_RunRequest = TRUE;
+    return E_OK;
+}
+
+Std_ReturnType EcuM_ReleaseRUN_Default(void)
+{
+    EcuM_RunRequest = FALSE;
     return E_OK;
 }
 
 Std_ReturnType EcuM_RequestPOST_RUN(uint8 user)
 {
     if (EcuM_IsUserValid(user) == FALSE) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
-    EcuM_PostRunRequests = (uint8)(EcuM_PostRunRequests | (uint8)(1U << user));
+    EcuM_PostRunRequests = (uint8)(EcuM_PostRunRequests |
+                                   (uint8)(1U << user));
     return E_OK;
 }
 
 Std_ReturnType EcuM_ReleasePOST_RUN(uint8 user)
 {
     if (EcuM_IsUserValid(user) == FALSE) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
-    EcuM_PostRunRequests = (uint8)(EcuM_PostRunRequests & (uint8)~(uint8)(1U << user));
+    EcuM_PostRunRequests = (uint8)(EcuM_PostRunRequests &
+                                   (uint8)~(uint8)(1U << user));
     return E_OK;
 }
 
@@ -279,11 +379,17 @@ EcuM_StateType EcuM_GetState(void)
     return EcuM_State;
 }
 
+boolean EcuM_IsInitialized(void)
+{
+    return EcuM_Initialized;
+}
+
 Std_ReturnType EcuM_SelectShutdownTarget(EcuM_ShutdownTargetType target,
                                          uint8 mode)
 {
     if (target > ECUM_SHUTDOWN_TARGET_OFF) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE, BSW_E_PARAM_VALUE);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_VALUE);
         return E_NOT_OK;
     }
     EcuM_ShutdownTarget = target;
@@ -299,17 +405,22 @@ Std_ReturnType EcuM_GoDown(uint8 caller)
         return E_NOT_OK;
     }
 
+    if (EcuM_ShutdownTarget == ECUM_SHUTDOWN_TARGET_SLEEP) {
+        EcuM_GoSleep();
+        return E_OK;
+    }
     (void)NvM_WriteAll();
+    EcuM_WaitNvM();
     EcuM_Shutdown();
     return E_OK;
 }
 
 void EcuM_Shutdown(void)
 {
-    EcuM_State = ECUM_STATE_SHUTDOWN;
-
-    (void)BswM_RequestMode(0U, 2U);   /* SHUTDOWN 模式 */
-    (void)ComM_RequestComMode(0U, 0U); /* NO_COMMUNICATION */
+    EcuM_State = ECUM_STATE_PREPARE_SLEEP;
+    (void)BswM_RequestMode(BSWM_MODE_SHUTDOWN, TRUE);
+    (void)ComM_RequestComMode(0U, COMM_NO_COMMUNICATION);
+    EcuM_Hal_SetPeripheralClock(FALSE);
 
     switch (EcuM_ShutdownTarget) {
     case ECUM_SHUTDOWN_TARGET_SLEEP:
@@ -323,15 +434,47 @@ void EcuM_Shutdown(void)
     }
 }
 
+void EcuM_GoSleep(void)
+{
+    if ((EcuM_Initialized == FALSE) ||
+        ((EcuM_State != ECUM_STATE_RUN) &&
+         (EcuM_State != ECUM_STATE_POST_RUN))) {
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_STATE);
+        return;
+    }
+    EcuM_State = ECUM_STATE_POST_RUN;
+    (void)BswM_RequestMode(BSWM_MODE_POST_RUN, TRUE);
+    (void)ComM_RequestComMode(0U, COMM_NO_COMMUNICATION);
+    (void)Xcp_Disconnect();
+    (void)NvM_WriteAll();
+    EcuM_WaitNvM();
+    EcuM_State = ECUM_STATE_PREPARE_SLEEP;
+    EcuM_Hal_SetPeripheralClock(FALSE);
+    EcuM_State = ECUM_STATE_SLEEP;
+    EcuM_Hal_EnterSleep();
+}
+
 Std_ReturnType EcuM_SelectWakeupSource(EcuM_WakeupSourceType source)
 {
-    EcuM_SelectedWakeupSources |= source;
+    EcuM_WakeupValidMask |= source;
     return E_OK;
+}
+
+void EcuM_SetWakeupSource(EcuM_WakeupSourceType source)
+{
+    EcuM_WakeupSourceMask |= source;
+    EcuM_WakeupValidMask |= source;
+}
+
+EcuM_WakeupSourceType EcuM_GetWakeupSource(void)
+{
+    return EcuM_WakeupSourceMask;
 }
 
 Std_ReturnType EcuM_CheckWakeup(EcuM_WakeupSourceType source)
 {
-    if ((EcuM_SelectedWakeupSources & source) == 0UL) {
+    if ((source == 0UL) || ((EcuM_WakeupValidMask & source) == 0UL)) {
         return E_NOT_OK;
     }
     return E_OK;
@@ -339,13 +482,29 @@ Std_ReturnType EcuM_CheckWakeup(EcuM_WakeupSourceType source)
 
 boolean EcuM_IsWakeupSourceValid(EcuM_WakeupSourceType source)
 {
-    return ((EcuM_SelectedWakeupSources & source) != 0UL) ? TRUE : FALSE;
+    return ((source != 0UL) &&
+            ((EcuM_WakeupValidMask & source) != 0UL)) ? TRUE : FALSE;
+}
+
+void EcuM_Wakeup(EcuM_WakeupSourceType WakeupSource)
+{
+    if (WakeupSource != 0UL) {
+        EcuM_WakeupSourceMask |= WakeupSource;
+        EcuM_WakeupValidMask |= WakeupSource;
+    }
+    if (EcuM_State == ECUM_STATE_SLEEP) {
+        EcuM_Hal_ExitSleep();
+        EcuM_Init_PreOS();
+        EcuM_StartOS();
+        EcuM_Init_PostOS();
+    }
 }
 
 void EcuM_GetVersionInfo(Std_VersionInfoType *versioninfo)
 {
     if (versioninfo == NULL_PTR) {
-        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_GET_VERSION_INFO, BSW_E_PARAM_POINTER);
+        BSW_DET_REPORT(BSW_MODULE_ID_ECUM, BSW_API_GET_VERSION_INFO,
+                       BSW_E_PARAM_POINTER);
         return;
     }
     versioninfo->vendorID = SMARTCAROS_VENDOR_ID;
@@ -354,3 +513,6 @@ void EcuM_GetVersionInfo(Std_VersionInfoType *versioninfo)
     versioninfo->sw_minor_version = SMARTCAROS_SW_MINOR_VERSION;
     versioninfo->sw_patch_version = SMARTCAROS_SW_PATCH_VERSION;
 }
+
+#define LIB_STOP_SEC_CODE
+#include "Lib_MemMap.h"

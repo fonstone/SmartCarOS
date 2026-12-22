@@ -1,8 +1,7 @@
 /**
  * @file    EcuM.h
- * @brief   SmartCarOs ECU 状态管理（ECU Manager）。
- *
- * 负责 PreOS/PostOS 初始化时序、RUN/POST_RUN 请求仲裁、唤醒源与关机目标。
+ * @brief   SmartCarOs ECU state manager: staged initialization, RUN/POST_RUN
+ *          arbitration, wakeup sources, sleep and shutdown flow.
  */
 
 #ifndef ECUM_H
@@ -15,73 +14,98 @@
 extern "C" {
 #endif
 
-/** @brief ECU 状态。 */
+/** @brief ECU state (AUTOSAR CP aligned 8-state flow). */
 typedef uint8 EcuM_StateType;
-#define ECUM_STATE_STARTUP     ((EcuM_StateType)0U)
-#define ECUM_STATE_RUN         ((EcuM_StateType)1U)
-#define ECUM_STATE_POST_RUN    ((EcuM_StateType)2U)
-#define ECUM_STATE_SLEEP       ((EcuM_StateType)3U)
-#define ECUM_STATE_SHUTDOWN    ((EcuM_StateType)4U)
-#define ECUM_STATE_OFF         ((EcuM_StateType)5U)
+#define ECUM_STATE_OFF              ((EcuM_StateType)0U)
+#define ECUM_STATE_PRE_OS           ((EcuM_StateType)1U)
+#define ECUM_STATE_START_OS         ((EcuM_StateType)2U)
+#define ECUM_STATE_POST_OS          ((EcuM_StateType)3U)
+#define ECUM_STATE_RUN              ((EcuM_StateType)4U)
+#define ECUM_STATE_POST_RUN         ((EcuM_StateType)5U)
+#define ECUM_STATE_PREPARE_SLEEP    ((EcuM_StateType)6U)
+#define ECUM_STATE_SLEEP            ((EcuM_StateType)7U)
 
-/** @brief 关机目标。 */
+/* Compatibility aliases for the earlier SmartCarOs state names. */
+#define ECUM_STATE_STARTUP          ECUM_STATE_PRE_OS
+#define ECUM_STATE_SHUTDOWN         ECUM_STATE_PREPARE_SLEEP
+
+/** @brief Shutdown target. */
 typedef uint8 EcuM_ShutdownTargetType;
 #define ECUM_SHUTDOWN_TARGET_SLEEP  ((EcuM_ShutdownTargetType)0U)
 #define ECUM_SHUTDOWN_TARGET_RESET  ((EcuM_ShutdownTargetType)1U)
 #define ECUM_SHUTDOWN_TARGET_OFF    ((EcuM_ShutdownTargetType)2U)
 
-/** @brief 唤醒源位图。 */
+/** @brief Wakeup source mask. */
 typedef uint32 EcuM_WakeupSourceType;
+#define ECUM_WAKEUP_CAN             ((EcuM_WakeupSourceType)(1UL << 0U))
+#define ECUM_WAKEUP_ETH             ((EcuM_WakeupSourceType)(1UL << 1U))
+#define ECUM_WAKEUP_PIN             ((EcuM_WakeupSourceType)(1UL << 2U))
+#define ECUM_WAKEUP_RTC             ((EcuM_WakeupSourceType)(1UL << 3U))
 
-#define ECUM_MAX_USERS      ((uint8)8U)
+#define ECUM_MAX_USERS              ((uint8)8U)
 
-/**
- * @brief  PreOS 初始化：按依赖顺序初始化存储栈、通信栈、服务层。
- */
+/** @brief Compatibility full initialization (PreOS + StartOS + PostOS). */
 void EcuM_Init(void);
-
-/**
- * @brief  PostOS 初始化：启动 Dem/Dcm 等依赖 OS 的模块。
- */
+/** @brief PreOS stage: low-level hardware, storage, early watchdog. */
+void EcuM_Init_PreOS(void);
+/** @brief StartOS stage transition hook. */
+void EcuM_StartOS(void);
+/** @brief PostOS stage: communication, diagnostics, security, monitoring. */
+void EcuM_Init_PostOS(void);
+/** @brief Compatibility PostOS entry used by legacy callers. */
 void EcuM_StartupTwo(void);
-
-/**
- * @brief  周期主函数：RUN/POST_RUN 仲裁与关机推进。
- */
+/** @brief Periodic state machine. */
 void EcuM_MainFunction(void);
 
-/** @brief 请求 RUN 模式。 */
-Std_ReturnType EcuM_RequestRUN(uint8 user);
-/** @brief 释放 RUN 模式。 */
-Std_ReturnType EcuM_ReleaseRUN(uint8 user);
-/** @brief 请求 POST_RUN 模式。 */
+/** @brief RUN/POST_RUN requests (legacy user-specific APIs). */
+Std_ReturnType EcuM_RequestRUN_User(uint8 user);
+Std_ReturnType EcuM_ReleaseRUN_User(uint8 user);
+Std_ReturnType EcuM_RequestRUN_Default(void);
+Std_ReturnType EcuM_ReleaseRUN_Default(void);
+
+#define ECUM_RUN_PICK(_1, _2, NAME, ...) NAME
+#define ECUM_REQ_ZERO(defaultFn) defaultFn()
+#define ECUM_REQ_ONE(defaultFn, arg) EcuM_RequestRUN_User(arg)
+#define ECUM_REL_ZERO(defaultFn) defaultFn()
+#define ECUM_REL_ONE(defaultFn, arg) EcuM_ReleaseRUN_User(arg)
+#define ECUM_REQ_DISPATCH(...) \
+    ECUM_RUN_PICK(__VA_ARGS__, ECUM_REQ_ONE, ECUM_REQ_ZERO)(__VA_ARGS__)
+#define ECUM_REL_DISPATCH(...) \
+    ECUM_RUN_PICK(__VA_ARGS__, ECUM_REL_ONE, ECUM_REL_ZERO)(__VA_ARGS__)
+#define EcuM_RequestRUN(...) \
+    ECUM_REQ_DISPATCH(EcuM_RequestRUN_Default __VA_OPT__(,) __VA_ARGS__)
+#define EcuM_ReleaseRUN(...) \
+    ECUM_REL_DISPATCH(EcuM_ReleaseRUN_Default __VA_OPT__(,) __VA_ARGS__)
+
 Std_ReturnType EcuM_RequestPOST_RUN(uint8 user);
-/** @brief 释放 POST_RUN 模式。 */
 Std_ReturnType EcuM_ReleasePOST_RUN(uint8 user);
 
-/** @brief 读取当前状态。 */
+/** @brief State and initialization queries. */
 EcuM_StateType EcuM_GetState(void);
+boolean EcuM_IsInitialized(void);
 
-/** @brief 选择关机目标与模式。 */
+/** @brief Shutdown target selection and shutdown control. */
 Std_ReturnType EcuM_SelectShutdownTarget(EcuM_ShutdownTargetType target,
                                          uint8 mode);
-
-/** @brief 请求关机。 */
 Std_ReturnType EcuM_GoDown(uint8 caller);
-
-/** @brief 执行关机流程。 */
 void EcuM_Shutdown(void);
+void EcuM_GoSleep(void);
 
-/** @brief 选择唤醒源。 */
+/** @brief Wakeup source management. */
 Std_ReturnType EcuM_SelectWakeupSource(EcuM_WakeupSourceType source);
-
-/** @brief 检查唤醒源是否有效。 */
+void EcuM_SetWakeupSource(EcuM_WakeupSourceType source);
+EcuM_WakeupSourceType EcuM_GetWakeupSource(void);
 Std_ReturnType EcuM_CheckWakeup(EcuM_WakeupSourceType source);
-
-/** @brief 判断唤醒源是否被选中。 */
 boolean EcuM_IsWakeupSourceValid(EcuM_WakeupSourceType source);
+void EcuM_Wakeup(EcuM_WakeupSourceType WakeupSource);
 
-/** @brief 读取版本信息。 */
+/** @brief Weak target HAL hooks. */
+void EcuM_Hal_StartOS(void);
+void EcuM_Hal_EnterSleep(void);
+void EcuM_Hal_ExitSleep(void);
+void EcuM_Hal_SetPeripheralClock(boolean enable);
+
+/** @brief Version information. */
 void EcuM_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
 #ifdef __cplusplus

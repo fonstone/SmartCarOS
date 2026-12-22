@@ -97,6 +97,18 @@ OS 扩展：TP 预算/峰值 → ProtectionHook/ARI/DFX 快照 → Scm_ReportPro
        ↳ DLT 日志 / Dem 保护故障 / XCP 只读状态；ARTI 256 槽事件环供离线回放
 ```
 
+### 2.7 BSW 服务层
+
+```
+初始化：EcuM_Init_PreOS（存储/MCAL/早期看门狗）→ EcuM_StartOS → EcuM_Init_PostOS
+       → 通信栈 → BswM → 诊断/故障 → 安全/加密 → 标定/监控（Xcp/Scm）
+模式：BswM 条件/动作规则表按优先级仲裁，runOnce 边沿触发，联动 ComM/EcuM/Dcm
+时间：StbM（同步/本地/超时状态）↔ CanTSyn/EthTSyn；Tm 预定义 1us/10us/100us/1ms
+服务：IoHwAb（方向/反转/Toggle）、WdgM（Alive/Deadline/Logical）、Dfs 静态文件层
+      与 Det 统一错误收口（按模块计数/回调/DLT/DFX 钩子）
+休眠：RUN → POST_RUN → NvM 保存 → PREPARE_SLEEP → SLEEP；唤醒源记录后重新走启动
+```
+
 ## 3. BSW 模块约定
 
 - 每模块 `api/<Mod>.h` + `src/<Mod>.c`，配置常量集中在 `Bsw_Config.h` 或模块内部静态表。

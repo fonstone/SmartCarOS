@@ -16,6 +16,8 @@ typedef uint32 Gpt_ValueType;
 
 /** @brief 初始化 Gpt。 */
 void Gpt_Init(void);
+/** @brief 查询 Gpt 是否已初始化。 */
+boolean Gpt_IsInitialized(void);
 /** @brief 反初始化。 */
 void Gpt_DeInit(void);
 /** @brief 读取已过时间。 */

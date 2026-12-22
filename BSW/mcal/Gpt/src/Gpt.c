@@ -50,6 +50,11 @@ void Gpt_Init(void)
     Gpt_Initialized = TRUE;
 }
 
+boolean Gpt_IsInitialized(void)
+{
+    return Gpt_Initialized;
+}
+
 void Gpt_DeInit(void)
 {
     Gpt_ChannelType ch;

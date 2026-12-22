@@ -1,9 +1,7 @@
 /**
  * @file    WdgM.h
- * @brief   SmartCarOs 看门狗管理（Watchdog Manager）。
- *
- * 每实体支持 Alive 计数监督与 Deadline 超时监督；超限进入 FAILED，
- * 超过容忍次数后触发 EXPIRED 并执行复位。
+ * @brief   SmartCarOs Watchdog Manager: Alive/Deadline/Logical supervisors,
+ *          checkpoint API and configurable fault actions.
  */
 
 #ifndef WDGM_H
@@ -16,43 +14,60 @@
 extern "C" {
 #endif
 
-/** @brief 受监督实体 ID。 */
 typedef uint16 WdgM_SupervisedEntityIdType;
 
-/** @brief 本地状态。 */
 typedef uint8 WdgM_LocalStatusType;
 #define WDGM_LOCAL_STATUS_OK            ((WdgM_LocalStatusType)0U)
 #define WDGM_LOCAL_STATUS_FAILED        ((WdgM_LocalStatusType)1U)
 #define WDGM_LOCAL_STATUS_EXPIRED       ((WdgM_LocalStatusType)2U)
 #define WDGM_LOCAL_STATUS_DEACTIVATED   ((WdgM_LocalStatusType)3U)
 
-/** @brief 模式。 */
 typedef uint8 WdgM_ModeType;
 #define WDGM_MODE_OFF       ((WdgM_ModeType)0U)
 #define WDGM_MODE_SLOW      ((WdgM_ModeType)1U)
 #define WDGM_MODE_FAST      ((WdgM_ModeType)2U)
 
-/** @brief 初始化。 */
+typedef enum WdgM_SupervisorType_tag {
+    WDGM_SUPERVISOR_ALIVE = 0,
+    WDGM_SUPERVISOR_DEADLINE,
+    WDGM_SUPERVISOR_LOGICAL
+} WdgM_SupervisorType;
+
+typedef struct WdgM_SupervisorConfigType_tag {
+    WdgM_SupervisorType type;
+    uint32              timeoutMs;
+    uint8               wdgIndex;
+    void              (*pFaultAction)(void);
+} WdgM_SupervisorConfigType;
+
+#define WDGM_MAX_SUPERVISOR_NUM     ((uint8)4U)
+#define WDGM_NUM_ENTITIES           ((uint16)WDGM_MAX_SUPERVISOR_NUM)
+#define WDGM_MAIN_PERIOD_MS         ((uint32)10U)
+
+/** @brief Weak supervisor configuration table. */
+extern const WdgM_SupervisorConfigType
+    WdgM_ConfigTable[WDGM_MAX_SUPERVISOR_NUM];
+
 void WdgM_Init(void);
-/** @brief 周期主函数。 */
 void WdgM_MainFunction(void);
-/** @brief 上报检查点。 */
+void WdgM_Alive(uint8 SupervisorId);
+void WdgM_StartDeadline(uint8 SupervisorId);
+void WdgM_StopDeadline(uint8 SupervisorId);
+void WdgM_LogicalCheck(uint8 SupervisorId, boolean Condition);
+
 Std_ReturnType WdgM_CheckpointReached(WdgM_SupervisedEntityIdType seId,
                                      uint8 checkpointId);
-/** @brief 设置模式。 */
 Std_ReturnType WdgM_SetMode(WdgM_ModeType mode);
-/** @brief 读取模式。 */
 Std_ReturnType WdgM_GetMode(WdgM_ModeType *mode);
-/** @brief 读取实体本地状态。 */
 Std_ReturnType WdgM_GetLocalStatus(WdgM_SupervisedEntityIdType seId,
                                    WdgM_LocalStatusType *status);
-/** @brief 执行复位。 */
 Std_ReturnType WdgM_PerformReset(void);
-/** @brief 读取版本信息。 */
 void WdgM_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
-/** @brief HAL：喂狗（目标板实现）。 */
+/** @brief HAL: feed hardware watchdog. */
 void WdgM_Hal_TriggerWatchdog(void);
+/** @brief HAL: monotonic millisecond counter (target board override). */
+uint32 WdgM_Hal_GetTimeMs(void);
 
 #ifdef __cplusplus
 }

@@ -29,6 +29,26 @@ typedef uint8 Std_ReturnType;
 #ifndef E_NOT_OK
 #define E_NOT_OK    ((Std_ReturnType)1U)
 #endif
+#ifndef E_BUSY
+#define E_BUSY      ((Std_ReturnType)2U)
+#endif
+#ifndef E_TIMEOUT
+#define E_TIMEOUT   ((Std_ReturnType)3U)
+#endif
+
+#ifndef SET_BIT
+#define SET_BIT(reg, bit)       ((reg) |= (uint32)(1UL << (bit)))
+#endif
+#ifndef CLR_BIT
+#define CLR_BIT(reg, bit)       ((reg) &= ~(uint32)(1UL << (bit)))
+#endif
+#ifndef GET_BIT
+#define GET_BIT(reg, bit)       ((((reg) >> (bit)) & 1UL) != 0UL)
+#endif
+#ifndef BIT_MASK
+#define BIT_MASK(width)         ((width) >= 32U ? 0xFFFFFFFFUL : \
+                                 ((1UL << (width)) - 1UL))
+#endif
 
 /** @brief 模块版本信息。 */
 typedef struct Std_VersionInfoType_tag {

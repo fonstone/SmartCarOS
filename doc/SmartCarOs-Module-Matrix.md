@@ -55,15 +55,16 @@
 
 | 模块 | 路径 | 关键接口 | 状态 |
 | --- | --- | --- | --- |
-| Det | `BSW/Common` | `Det_ReportError` | 已实现 |
+| Common | `BSW/Common` | `Bsw_Crc*/Swap*/Clamp*/LinearInterpolate` | 已实现（错误码/位操作/CRC/端序/对齐/滤波插值） |
+| Det | `BSW/Common` | `Det_ReportError/RegisterCallback/GetErrorCount` | 已实现（0/1 参数计数兼容、按模块计数、回调、DLT/DFX 钩子） |
 | SchM | `BSW/Common` | `SchM_MainFunction`、互斥区 | 已实现 |
-| EcuM | `BSW/services/EcuM` | `EcuM_Init/StartupTwo/GoDown` | 已实现 |
-| BswM | `BSW/services/BswM` | `BswM_RequestMode/MainFunction` | 已实现 |
-| StbM | `BSW/services/StbM` | `StbM_GetCurrentTime/UpdateTime` | 已实现 |
-| Tm | `BSW/services/Tm` | `Tm_GetTime/BusyWait` | 已实现 |
-| IoHwAb | `BSW/services/IoHwAb` | 信号级数字/模拟/PWM | 已实现 |
-| WdgM | `BSW/services/WdgM` | 检查点/Deadline/复位 | 已实现 |
-| Dfs | `BSW/services/Dfs` | 统一 I/O + DFX 计数 | 已实现 |
+| EcuM | `BSW/services/EcuM` | `EcuM_Init_PreOS/StartOS/PostOS/GoSleep/Wakeup` | 已实现（8 态/分阶段/唤醒休眠/仲裁/关机） |
+| BswM | `BSW/services/BswM` | `BswM_RuleTable/RequestMode/MainFunction` | 已实现（条件/动作规则、优先级、边沿 runOnce、多请求方及模式联动） |
+| StbM | `BSW/services/StbM` | `StbM_GetTime/SetGlobalTime/GetTimeBaseState` | 已实现（时基状态机、同步/超时、偏移与速率偏差） |
+| Tm | `BSW/services/Tm` | `Tm_Start/Stop/IsExpired/SetCallback` | 已实现（1us/10us/100us/1ms 预定义定时器、回调与 GPT 钩子） |
+| IoHwAb | `BSW/services/IoHwAb` | `IoHwAb_DigitalRead/Write/Toggle` | 已实现（port/pinMask、方向与反转、模拟/PWM） |
+| WdgM | `BSW/services/WdgM` | `WdgM_Alive/StartDeadline/StopDeadline/LogicalCheck` | 已实现（三类监督/故障动作/复位） |
+| Dfs | `BSW/services/Dfs` | `Dfs_OpenFile/ReadFile/WriteFile/ListFiles` | 已实现（统一 I/O、DFX 计数、静态文件/权限/目录层） |
 
 ## L. BSW 通信栈
 
@@ -152,9 +153,9 @@
 | 项 | 证据 | 状态 |
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
-| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 LIB/BSW + 17 OS 内核文件 0 失败） |
-| 主机测试 | `tests/host/test_*.c`（12 个文件，含 test_main） | WSL Linux gcc 运行 104 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（441 文件 0 违规） |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（84 LIB/BSW + 17 OS 内核文件 0 失败） |
+| 主机测试 | `tests/host/test_*.c`（13 个文件，含 test_main） | WSL Linux gcc 运行 113 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（444 文件 0 违规） |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC+扩展内核） | 已验证（119 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
@@ -162,4 +163,5 @@
 | 标定与监控栈验收 | 会话安全/资源互斥/标定页/传输切换、DAQ 周期与事件/时间戳、PGM A/B 双区/CRC32、Scm 指标/告警/持久化/XCP 映射 | 已验证（`test_cal_stack.c` 4 项全通过） |
 | OS 启动与关机验收 | I1 五态与数据初始化/I2 三屏障自动启动钩子/I3 分级关机与多核关机/I4 ControlIdle 模式解析 | 已验证（`test_os_startup.c` 8 项全通过；多核专项自测通过） |
 | OS 扩展与 DFX 验收 | TP/ARTI/ORTI/DFX/栈监控/钩子 J1–J4 | 已验证（`test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项） |
+| BSW 服务层验收 | K1 EcuM 状态/时序、K2 BswM 仲裁、K3 StbM/Tm/IoHwAb、K4 WdgM/Common/Dfs/Det | 已验证（`test_bsw_services.c` 9 项全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

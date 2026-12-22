@@ -1,6 +1,6 @@
 /**
  * @file    StbM.h
- * @brief   SmartCarOs 同步时基管理（Synchronized Time-base Manager）。
+ * @brief   SmartCarOs Synchronized Time-base Manager.
  */
 
 #ifndef STBM_H
@@ -13,16 +13,10 @@
 extern "C" {
 #endif
 
-/** @brief 时基标识。 */
+/** @brief Time-base identifier. */
 typedef uint8 StbM_TimeBaseIdType;
 
-/** @brief 时间戳（秒 + 纳秒）。 */
-typedef struct StbM_TimeStampType_tag {
-    uint32 seconds;
-    uint32 nanoseconds;
-} StbM_TimeStampType;
-
-/** @brief 时基状态位。 */
+/** @brief Time-base synchronization status bits. */
 typedef uint8 StbM_TimeBaseStatusType;
 #define STBM_STATUS_OK                  ((StbM_TimeBaseStatusType)0x00U)
 #define STBM_STATUS_SYNC_TO_GATEWAY     ((StbM_TimeBaseStatusType)0x01U)
@@ -31,38 +25,58 @@ typedef uint8 StbM_TimeBaseStatusType;
 #define STBM_STATUS_GLOBAL_TIME_BASE    ((StbM_TimeBaseStatusType)0x08U)
 #define STBM_STATUS_RATE_CORRECTION     ((StbM_TimeBaseStatusType)0x10U)
 
-/** @brief 时基状态。 */
+#define STBM_TIME_SYNCED                STBM_STATUS_SYNC_TO_GATEWAY
+#define STBM_TIME_LOCAL                 STBM_STATUS_SYNC_TO_LOCAL
+
+/** @brief Time-base state machine. */
+typedef enum StbM_TimeBaseStateType_tag {
+    STBM_TIMEBASE_UNINIT = 0,
+    STBM_TIMEBASE_SYNCHRONIZING,
+    STBM_TIMEBASE_SYNCHRONIZED,
+    STBM_TIMEBASE_UNSYNCHRONIZED
+} StbM_TimeBaseStateType;
+
+/** @brief Time stamp with status (seconds + nanoseconds). */
+typedef struct StbM_TimeType_tag {
+    uint32 seconds;
+    uint32 nanoseconds;
+    StbM_TimeBaseStatusType status;
+} StbM_TimeType;
+
+/** @brief Backward compatible timestamp alias. */
+typedef StbM_TimeType StbM_TimeStampType;
+
+/** @brief Legacy time-base view. */
 typedef struct StbM_TimeBaseType_tag {
     StbM_TimeStampType      time;
     StbM_TimeBaseStatusType status;
-    sint16                  rateDeviation;   /* ppm */
+    sint16                  rateDeviation;
 } StbM_TimeBaseType;
 
-/** @brief 初始化。 */
 void StbM_Init(void);
-/** @brief 周期主函数：推进本地时基、检测同步超时。 */
 void StbM_MainFunction(void);
 
-/** @brief 读取当前时间。 */
+/** @brief Specification global time API. */
+Std_ReturnType StbM_GetTime(uint8 TimeBaseId, StbM_TimeType *pTime);
+/** @brief Legacy current-time API. */
 Std_ReturnType StbM_GetCurrentTime(StbM_TimeBaseIdType timeBaseId,
                                    StbM_TimeStampType *time,
                                    StbM_TimeBaseStatusType *status);
-/** @brief 设置全局时间（来自网关）。 */
 Std_ReturnType StbM_SetGlobalTime(StbM_TimeBaseIdType timeBaseId,
                                   const StbM_TimeStampType *time);
-/** @brief 以测量时间更新时基。 */
 Std_ReturnType StbM_UpdateTime(StbM_TimeBaseIdType timeBaseId,
                                const StbM_TimeStampType *time);
-/** @brief 设置偏移。 */
 Std_ReturnType StbM_SetOffset(StbM_TimeBaseIdType timeBaseId,
                               const StbM_TimeStampType *offset);
-/** @brief 读取速率偏差。 */
 Std_ReturnType StbM_GetRateDeviation(StbM_TimeBaseIdType timeBaseId,
                                      sint16 *rateDeviation);
-/** @brief 读取版本信息。 */
+Std_ReturnType StbM_SetRateDeviation(StbM_TimeBaseIdType timeBaseId,
+                                     sint16 rateDeviation);
+StbM_TimeBaseStateType StbM_GetTimeBaseState(uint8 TimeBaseId);
+
 void StbM_GetVersionInfo(Std_VersionInfoType *versioninfo);
 
-/** @brief HAL：自上次调用以来的纳秒数（目标板实现）。 */
+/** @brief HAL: elapsed nanoseconds since last call. */
 uint32 StbM_Hal_GetElapsedNanoseconds(void);
 
 #ifdef __cplusplus
