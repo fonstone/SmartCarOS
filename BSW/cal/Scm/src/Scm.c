@@ -25,8 +25,9 @@
 #define SCM_NV_OFF_TASK_STACK_BASE  ((uint16)24U)
 #define SCM_NV_OFF_TASK_MAX_BASE    ((uint16)32U)
 #define SCM_NV_OFF_FAULTS_BASE      ((uint16)64U)
-#define SCM_NV_OFF_CHECKSUM         ((uint16)80U)
-#define SCM_NV_USED_LEN             ((uint16)84U)
+#define SCM_NV_OFF_DFX_BASE         ((uint16)84U)
+#define SCM_NV_OFF_CHECKSUM         ((uint16)120U)
+#define SCM_NV_USED_LEN             ((uint16)124U)
 
 /*==============================================================================
  * 内部类型
@@ -82,6 +83,8 @@ static boolean Scm_TaskStackAlarm[SCM_MAX_TASK];
 static boolean Scm_IsrStackAlarm;
 static boolean Scm_TaskOvertimeAlarm[SCM_MAX_TASK];
 static boolean Scm_IsrOvertimeAlarm[SCM_MAX_IRQ];
+static Scm_DfxStatusType Scm_DfxStatus;
+static uint8 Scm_DfxSnapshot[SCM_DFX_SNAPSHOT_MAX_SIZE];
 
 #define LIB_STOP_SEC_VAR_NOINIT
 #include "Lib_MemMap.h"
@@ -304,6 +307,8 @@ static void Scm_ResetRuntime(void)
     uint8 i;
 
     Scm_MemZero((uint8 *)&Scm_Statistics, (uint32)sizeof(Scm_Statistics));
+    Scm_MemZero((uint8 *)&Scm_DfxStatus, (uint32)sizeof(Scm_DfxStatus));
+    Scm_MemZero(Scm_DfxSnapshot, (uint32)SCM_DFX_SNAPSHOT_MAX_SIZE);
     for (i = 0U; i < SCM_MAX_TASK; ++i) {
         Scm_MemZero((uint8 *)&Scm_Tasks[i], (uint32)sizeof(Scm_Tasks[i]));
         Scm_PerfSamples[i] = 0U;
@@ -386,6 +391,24 @@ static void Scm_NvSerialize(uint8 *image)
                  Scm_Statistics.TaskOvertimeFaults);
     Scm_WriteU32(&image[SCM_NV_OFF_FAULTS_BASE + 12U],
                  Scm_Statistics.IsrOvertimeFaults);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 0U],
+                 Scm_DfxStatus.ProtectionErrorCount);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 4U],
+                 Scm_DfxStatus.DfxEventCount);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 8U],
+                 Scm_DfxStatus.LastErrorCode);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 12U],
+                 Scm_DfxStatus.LastErrorParam);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 16U],
+                 Scm_DfxStatus.LastErrorTask);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 20U],
+                 Scm_DfxStatus.LastErrorTimestamp);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 24U],
+                 Scm_DfxStatus.LastSnapshotChecksum);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 28U],
+                 Scm_DfxStatus.LastSnapshotLength);
+    Scm_WriteU32(&image[SCM_NV_OFF_DFX_BASE + 32U],
+                 Scm_DfxStatus.DfxReports);
     Scm_WriteU32(&image[SCM_NV_OFF_CHECKSUM],
                  Scm_NvChecksum(image, SCM_NV_OFF_CHECKSUM));
 }
@@ -430,6 +453,24 @@ static boolean Scm_NvDeserialize(const uint8 *image)
         Scm_ReadU32(&image[SCM_NV_OFF_FAULTS_BASE + 8U]);
     Scm_Statistics.IsrOvertimeFaults =
         Scm_ReadU32(&image[SCM_NV_OFF_FAULTS_BASE + 12U]);
+    Scm_DfxStatus.ProtectionErrorCount =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 0U]);
+    Scm_DfxStatus.DfxEventCount =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 4U]);
+    Scm_DfxStatus.LastErrorCode =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 8U]);
+    Scm_DfxStatus.LastErrorParam =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 12U]);
+    Scm_DfxStatus.LastErrorTask =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 16U]);
+    Scm_DfxStatus.LastErrorTimestamp =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 20U]);
+    Scm_DfxStatus.LastSnapshotChecksum =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 24U]);
+    Scm_DfxStatus.LastSnapshotLength =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 28U]);
+    Scm_DfxStatus.DfxReports =
+        Scm_ReadU32(&image[SCM_NV_OFF_DFX_BASE + 32U]);
     return TRUE;
 }
 
@@ -483,6 +524,11 @@ void Scm_Init(void)
     }
 
     Scm_Initialized = TRUE;
+}
+
+boolean Scm_IsInitialized(void)
+{
+    return Scm_Initialized;
 }
 
 void Scm_DeInit(void)
@@ -1206,6 +1252,127 @@ Std_ReturnType Scm_FormatStorage(void)
     Scm_MemZero(Scm_NvWorkImage, (uint32)SCM_NV_IMAGE_SIZE);
     Scm_NvDirty = FALSE;
     return E_OK;
+}
+
+Std_ReturnType Scm_ReportProtectionError(uint32 errorCode, uint32 errorParam)
+{
+    uint16 demEvent;
+
+    if (Scm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (Scm_DfxStatus.ProtectionErrorCount < 0xFFFFFFFFUL) {
+        ++Scm_DfxStatus.ProtectionErrorCount;
+    }
+    Scm_DfxStatus.LastErrorCode = errorCode;
+    Scm_DfxStatus.LastErrorParam = errorParam;
+    Scm_DfxStatus.LastErrorTimestamp = Scm_Hal_GetTimeUs();
+
+    demEvent = (errorCode == 13UL) ? SCM_DEM_EVENT_STACK_OVERFLOW
+                                   : SCM_DEM_EVENT_PROTECTION;
+    if (Dem_IsInitialized() == TRUE) {
+        (void)Dem_ReportErrorStatus(demEvent, DEM_EVENT_STATUS_FAILED);
+    }
+    if (Dlt_IsInitialized() == TRUE) {
+        if (Dlt_Log(DLT_SEVERITY_ERROR, BSW_MODULE_ID_SCM,
+                    "OS protection error code=%u param=%u",
+                    (unsigned int)errorCode,
+                    (unsigned int)errorParam) == E_OK) {
+            ++Scm_DfxStatus.DfxReports;
+            ++Scm_Statistics.DltReports;
+        }
+    }
+    return E_OK;
+}
+
+Std_ReturnType Scm_ReportDfxEvent(uint16 eventId, uint32 value)
+{
+    if (Scm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (Scm_DfxStatus.DfxEventCount < 0xFFFFFFFFUL) {
+        ++Scm_DfxStatus.DfxEventCount;
+    }
+    if (Dlt_IsInitialized() == TRUE) {
+        if (Dlt_SendLog(eventId, value) == E_OK) {
+            ++Scm_DfxStatus.DfxReports;
+            ++Scm_Statistics.DltReports;
+        }
+    }
+    return E_OK;
+}
+
+Std_ReturnType Scm_StoreDfxSnapshot(const uint8 *pData, uint16 Length,
+                                    uint32 Checksum)
+{
+    uint16 i;
+
+    if (Scm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (pData == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((Length == 0U) || (Length > SCM_DFX_SNAPSHOT_MAX_SIZE)) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_TRANSMIT,
+                       BSW_E_PARAM_LENGTH);
+        return E_NOT_OK;
+    }
+    for (i = 0U; i < Length; ++i) {
+        Scm_DfxSnapshot[i] = pData[i];
+    }
+    Scm_DfxStatus.LastSnapshotLength = (uint32)Length;
+    Scm_DfxStatus.LastSnapshotChecksum = Checksum;
+    return E_OK;
+}
+
+Std_ReturnType Scm_GetDfxStatus(Scm_DfxStatusType *pStatus)
+{
+    if (Scm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    if (pStatus == NULL_PTR) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_GET_MODE,
+                       BSW_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *pStatus = Scm_DfxStatus;
+    return E_OK;
+}
+
+const Scm_DfxStatusType *Scm_GetDfxXcpMetrics(uint32 *pLength)
+{
+    if (pLength == NULL_PTR) {
+        return NULL_PTR;
+    }
+    *pLength = 0U;
+    if (Scm_Initialized == FALSE) {
+        return NULL_PTR;
+    }
+    *pLength = (uint32)sizeof(Scm_DfxStatusType);
+    return &Scm_DfxStatus;
+}
+
+Std_ReturnType Scm_BindDfxXcp(void)
+{
+    if (Scm_Initialized == FALSE) {
+        BSW_DET_REPORT(BSW_MODULE_ID_SCM, BSW_API_SET_MODE,
+                       BSW_E_PARAM_UNINIT);
+        return E_NOT_OK;
+    }
+    return Xcp_RegisterMemoryRegion(SCM_DFX_XCP_BASE_ADDRESS,
+                                    (uint32)sizeof(Scm_DfxStatusType),
+                                    (uint8 *)&Scm_DfxStatus, FALSE, 0U);
 }
 
 const Scm_StatisticsType *Scm_GetXcpMetrics(uint32 *pLength)

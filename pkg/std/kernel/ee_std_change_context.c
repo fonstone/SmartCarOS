@@ -63,6 +63,7 @@ FUNC(void, OS_CODE)
   CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA) p_to_tcb  = p_to->p_tcb;
   CONST(TaskStateType, AUTOMATIC)     status_prev_running = p_to_tcb->status;
 
+  osEE_task_time_stop((OsEE_TDB *)p_from);
   p_to_tcb->status = OSEE_TASK_RUNNING;
 
   if (status_prev_running == OSEE_TASK_READY_STACKED) {

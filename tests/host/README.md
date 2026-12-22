@@ -36,6 +36,10 @@ gcc -std=c99 -I LIB/libc -I LIB/bmc -I LIB/MemMap \
 - `test_os_startup.c` — OS I1–I4: five-state machine/KDB-CCB-SN-Idle init,
   StartOS barriers/autostart/StartupHook/checks/CPU-failure, ShutdownOS ordered
   cleanup/ShutdownHook/invalid state, ControlIdle/Idle loop, mode resolution.
+- `test_os_extensions.c` — J1–J4 OS extensions: TP budgets/peaks/ISR, ARTI
+  256-entry ring/ORTI, DFX dump/stack trace/CRC snapshot, stack contexts,
+  protection policies/reentry and hook registration.
+- `test_bsw_dfx.c` — Scm DLT/Dem/XCP/NvM DFX integration and persistence.
 - `test_deferred_items.c` — deferred TCP/IPv6/TLS/TP/RTPS/gPTP/storage/Vbl items.
 - `crypto_selftest.c` — standalone crypto/security suite (AES-CMAC, SHA-256,
   CTR, KeyM/CryIf/Csm, Fvm, SecOC, IdsM, E2E). It has its own `main` and is

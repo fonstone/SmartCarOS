@@ -305,7 +305,8 @@ typedef enum OsEE_status_type_tag {
 /* Protection/ Multicore extension errors */
   E_OS_SYS_INTERNAL_DEADLOCK,                       /* (E_OS_SYS_INIT + 4U) */
   E_OS_SYS_RPC_REQUEST_PENDING,                     /* (E_OS_SYS_INIT + 5U) */
-  E_OS_SYS_CORE_STARTUP                             /* (E_OS_SYS_INIT + 6U) */
+  E_OS_SYS_CORE_STARTUP,                            /* (E_OS_SYS_INIT + 6U) */
+  E_OS_RESTART                                      /* system restart request */
 } OsEE_status_type;
 
 typedef OsEE_status_type                            StatusType;

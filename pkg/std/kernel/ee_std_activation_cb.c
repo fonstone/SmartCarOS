@@ -89,7 +89,8 @@ void osEE_scheduler_task_prehook(OsEE_CCB *p_ccb, OsEE_TDB *p_tdb_to)
     }
 #endif /* OSEE_HAS_PRETASKHOOK */
 #if (defined(OSEE_HAS_ARTI))
-    osEE_trace_record(OSEE_TRACE_TASK_START, (uint16_t)p_tdb_to->tid, 0U);
+    osEE_arti_record_event(ARTI_EVENT_TASK_READY, (uint16_t)p_tdb_to->tid,
+                           (uint16_t)p_tdb_to->ready_prio, 0U);
 #endif /* OSEE_HAS_ARTI */
 #if (defined(OSEE_HAS_CONTEXT))
     p_ccb->os_context = OSEE_TASK_CTX;

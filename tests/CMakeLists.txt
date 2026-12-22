@@ -22,9 +22,12 @@ set(SMARTCAROS_OS_HOST_SOURCES
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_spinlock.c"
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_ioc.c"
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_entry_points.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_tp.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_trace.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_change_context.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_activation_cb.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_stack_monitoring.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_dfx.c"
 )
 
 add_executable(smartcaros_host_tests

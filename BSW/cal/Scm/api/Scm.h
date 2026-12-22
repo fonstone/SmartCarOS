@@ -44,9 +44,13 @@ extern "C" {
 /** @brief 持续过载时的重复上报间隔（主函数周期数）。 */
 #define SCM_OVERLOAD_REPORT_INTERVAL    ((uint8)100U)
 /** @brief NvM 持久化映像长度（字节）。 */
-#define SCM_NV_IMAGE_SIZE               ((uint16)96U)
+#define SCM_NV_IMAGE_SIZE               ((uint16)128U)
 /** @brief 监控指标映射到 XCP 的只读基址。 */
 #define SCM_XCP_BASE_ADDRESS            ((uint32)0x30000000UL)
+/** @brief DFX 状态映射到 XCP 的只读基址。 */
+#define SCM_DFX_XCP_BASE_ADDRESS        ((uint32)0x30001000UL)
+/** @brief DFX 快照暂存最大字节数。 */
+#define SCM_DFX_SNAPSHOT_MAX_SIZE       ((uint16)256U)
 
 /** @brief DLT 事件 ID：CPU 过载。 */
 #define SCM_EVENT_CPU_OVERLOAD          ((uint16)0x0501U)
@@ -58,6 +62,10 @@ extern "C" {
 #define SCM_EVENT_ISR_OVERTIME          ((uint16)0x0504U)
 /** @brief DLT 事件 ID：周期指标日志。 */
 #define SCM_EVENT_PERIODIC_LOG          ((uint16)0x0510U)
+/** @brief DLT 事件 ID：OS 保护错误。 */
+#define SCM_EVENT_PROTECTION_ERROR      ((uint16)0x0505U)
+/** @brief DLT 事件 ID：DFX 快照。 */
+#define SCM_EVENT_DFX_SNAPSHOT          ((uint16)0x0506U)
 
 /** @brief Dem 事件 ID：CPU 过载。 */
 #define SCM_DEM_EVENT_CPU_OVERLOAD      ((uint16)8U)
@@ -67,6 +75,8 @@ extern "C" {
 #define SCM_DEM_EVENT_ISR_OVERTIME      ((uint16)10U)
 /** @brief Dem 事件 ID：任务执行超时。 */
 #define SCM_DEM_EVENT_TASK_OVERTIME     ((uint16)11U)
+/** @brief Dem 事件 ID：OS 保护错误。 */
+#define SCM_DEM_EVENT_PROTECTION        ((uint16)12U)
 
 /*==============================================================================
  * 配置与统计类型
@@ -108,6 +118,19 @@ typedef struct Scm_SchedulingStatsType_tag {
     uint32 PriorityInversions;  /**< 累计优先级反转次数。 */
 } Scm_SchedulingStatsType;
 
+/** @brief OS 扩展与 DFX 状态（同时作为 XCP 只读可观测映像）。 */
+typedef struct Scm_DfxStatusType_tag {
+    uint32 ProtectionErrorCount;
+    uint32 DfxEventCount;
+    uint32 LastErrorCode;
+    uint32 LastErrorParam;
+    uint32 LastErrorTask;
+    uint32 LastErrorTimestamp;
+    uint32 LastSnapshotChecksum;
+    uint32 LastSnapshotLength;
+    uint32 DfxReports;
+} Scm_DfxStatusType;
+
 /** @brief Scm 全量运行统计（同时作为 XCP 只读可观测映像）。 */
 typedef struct Scm_StatisticsType_tag {
     uint32 CpuLoadPermill;          /**< 最近周期 CPU 负载（千分比）。 */
@@ -143,6 +166,8 @@ typedef struct Scm_StatisticsType_tag {
  *============================================================================*/
 /** @brief 初始化监控模块并建立 HAL 计数基线。 */
 void Scm_Init(void);
+/** @brief 查询监控模块是否已初始化。 */
+boolean Scm_IsInitialized(void);
 /** @brief 反初始化监控模块并清零全部统计。 */
 void Scm_DeInit(void);
 /** @brief 周期主函数：刷新 CPU 负载、调度统计、ISR 计数、栈监控与性能采样。 */
@@ -318,6 +343,20 @@ const Scm_StatisticsType *Scm_GetXcpMetrics(uint32 *pLength);
  * @brief  将 Scm 统计区注册到 XCP（只读地址 SCM_XCP_BASE_ADDRESS）。
  */
 Std_ReturnType Scm_BindXcp(void);
+
+/** @brief 上报 OS 保护错误并联动 DLT/Dem。 */
+Std_ReturnType Scm_ReportProtectionError(uint32 errorCode, uint32 errorParam);
+/** @brief 上报通用 DFX 事件到 DLT。 */
+Std_ReturnType Scm_ReportDfxEvent(uint16 eventId, uint32 value);
+/** @brief 暂存最新 DFX 错误快照元数据与内容。 */
+Std_ReturnType Scm_StoreDfxSnapshot(const uint8 *pData, uint16 Length,
+                                    uint32 Checksum);
+/** @brief 读取 DFX 状态。 */
+Std_ReturnType Scm_GetDfxStatus(Scm_DfxStatusType *pStatus);
+/** @brief 读取 DFX 状态 XCP 映射区。 */
+const Scm_DfxStatusType *Scm_GetDfxXcpMetrics(uint32 *pLength);
+/** @brief 将 DFX 状态注册到 XCP。 */
+Std_ReturnType Scm_BindDfxXcp(void);
 
 /** @brief 读取版本信息。 */
 void Scm_GetVersionInfo(Std_VersionInfoType *versioninfo);

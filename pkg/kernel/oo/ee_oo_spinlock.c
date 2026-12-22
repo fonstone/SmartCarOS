@@ -10,6 +10,10 @@
 #include "Bmc.h"
 #include "ee_kernel.h"
 
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif /* OSEE_HAS_ARTI */
+
 #ifndef OSEE_TASK_NUMBER
 #define OSEE_TASK_NUMBER   32U
 #endif
@@ -72,10 +76,19 @@ StatusType osEE_try_get_spinlock(SpinlockIdType id, TaskType task)
     spinlock->owner = (uint32_t)task;
     spinlock->nesting = 1U;
 
+    if (osEE_spinlock_tasks[task].depth == 0U) {
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+        (void)osEE_tp_lock(task);
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+    }
     if (osEE_spinlock_tasks[task].depth < OSEE_SPINLOCK_STACK_DEPTH) {
         osEE_spinlock_tasks[task].stack[osEE_spinlock_tasks[task].depth] = id;
     }
     ++osEE_spinlock_tasks[task].depth;
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_RESOURCE_GET, (uint16_t)id,
+                           (uint16_t)task, 0U);
+#endif /* OSEE_HAS_ARTI */
 
     return E_OK;
 }
@@ -134,10 +147,19 @@ StatusType osEE_release_spinlock(SpinlockIdType id, TaskType task)
         return E_OK;
     }
 
+    if (osEE_spinlock_tasks[task].depth == 0U) {
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+        (void)osEE_tp_unlock(task);
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+    }
     spinlock->nesting = 0U;
     spinlock->owner = 0xFFFFFFFFUL;
     Bmc_ThreadFence();
     (void)Bmc_Exchange_32(&spinlock->lock, 0U);
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_RESOURCE_RELEASE, (uint16_t)id,
+                           (uint16_t)task, 0U);
+#endif /* OSEE_HAS_ARTI */
     return E_OK;
 }
 

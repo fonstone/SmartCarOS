@@ -1,9 +1,6 @@
 /**
  * @file    ee_oo_tp.h
- * @brief   SmartCarOs 时序保护（Timing Protection）。
- *
- * 维护每任务执行时间/到达间隔/锁定时间预算，超限统一走
- * osEE_ar_call_protection_error(E_OS_PROTECTION_*)。
+ * @brief   SmartCarOs timing protection (task/ISR execution, arrival, lock).
  */
 
 #ifndef OSEE_OO_TP_H
@@ -19,41 +16,109 @@
 #define OSEE_TP_TASK_NUMBER     32U
 #endif
 
-/** @brief 每任务预算（0 表示不检查）。 */
+#ifndef OSEE_TP_ISR_NUMBER
+#define OSEE_TP_ISR_NUMBER      32U
+#endif
+
+/* Compatibility aliases for the specification error names. */
+#ifndef E_OS_TP_EXECUTION
+#define E_OS_TP_EXECUTION       E_OS_PROTECTION_TIME
+#endif
+#ifndef E_OS_TP_ARRIVAL
+#define E_OS_TP_ARRIVAL         E_OS_PROTECTION_ARRIVAL
+#endif
+#ifndef E_OS_TP_LOCK
+#define E_OS_TP_LOCK            E_OS_PROTECTION_LOCKED
+#endif
+#ifndef E_OS_TP_ISR_EXEC
+#define E_OS_TP_ISR_EXEC        E_OS_PROTECTION_TIME
+#endif
+
+/** @brief Per-task budget configuration kept for API compatibility. */
 typedef struct OsEE_TpTaskConfigType_tag {
     uint32_t execution_budget;
     uint32_t arrival_interval;
     uint32_t lock_budget;
 } OsEE_TpTaskConfigType;
 
-/** @brief 初始化预算与运行状态。 */
+/** @brief Per-task timing protection control block. */
+typedef struct OsEE_TpCtrlType_tag {
+    uint32_t execBudgetTicks;
+    uint32_t arrivalBudgetTicks;
+    uint32_t lockBudgetTicks;
+
+    uint32_t execStartTime;
+    uint32_t lastArrivalTime;
+    uint32_t lockStartTime;
+
+    uint32_t execUsedMax;
+    uint32_t lockUsedMax;
+    uint32_t arrivalMin;
+
+    boolean  execTimingActive;
+    boolean  lockTimingActive;
+
+    uint32_t execAccum;
+    uint32_t lockNesting;
+    boolean  execReported;
+    boolean  lockReported;
+} OsEE_TpCtrlType;
+
+/** @brief Per-ISR timing protection control block. */
+typedef struct OsEE_TpIsrType_tag {
+    uint32_t execBudgetTicks;
+    uint32_t execStartTime;
+    uint32_t execUsedMax;
+    boolean  active;
+    boolean  reported;
+} OsEE_TpIsrType;
+
+extern OsEE_TpCtrlType osEE_tp_table[OSEE_TP_TASK_NUMBER];
+extern OsEE_TpIsrType osEE_tp_isr_table[OSEE_TP_ISR_NUMBER];
+
+/** @brief Initialize budgets and runtime state. */
 void osEE_tp_init(void);
 
-/** @brief 设置任务预算。 */
+/** @brief Configure task execution/arrival/lock budgets (0 disables). */
 StatusType osEE_tp_set_config(TaskType task, uint32_t execution_budget,
                               uint32_t arrival_interval, uint32_t lock_budget);
 
-/** @brief 任务开始（检查到达间隔）。 */
+/** @brief Configure an ISR execution budget (0 disables). */
+StatusType osEE_tp_set_isr_config(uint8_t isr_id, uint32_t execution_budget);
+
+/** @brief Task switch-in: arrival check, start execution timing. */
 void osEE_tp_task_start(TaskType task);
 
-/** @brief 任务结束（检查执行预算）。 */
+/** @brief Task switch-out: stop execution timing, update peak, check budget. */
 void osEE_tp_task_stop(TaskType task);
 
-/** @brief 原语入口：检查当前任务的到达间隔预算。 */
+/** @brief Primitive entry: check current task arrival interval. */
 void osEE_tp_handle_interarrival(void);
 
-/** @brief 按任务号执行到达间隔检查（内部/兼容辅助）。 */
+/** @brief Per-task arrival check helper. */
 void osEE_tp_handle_interarrival_task(TaskType task);
 
-/** @brief 进入/退出锁定区。 */
+/** @brief Enter/leave a lock section for a specific task. */
 StatusType osEE_tp_lock(TaskType task);
 StatusType osEE_tp_unlock(TaskType task);
 
-/** @brief 周期检查（执行/锁定预算）。 */
+/** @brief Enter/leave a lock section for the current task. */
+void osEE_tp_lock_start(void);
+void osEE_tp_lock_stop(void);
+
+/** @brief ISR enter/exit budget hooks. */
+void osEE_tp_isr_enter(uint8_t isr_id);
+void osEE_tp_isr_exit(uint8_t isr_id);
+
+/** @brief Periodic check for active execution/lock/ISR budgets. */
 void osEE_tp_tick(void);
 
-/** @brief 读取累计执行时间。 */
+/** @brief Query APIs. */
 uint32_t osEE_tp_get_exec_time(TaskType task);
+uint32_t osEE_tp_get_task_max_exec(TaskType task);
+uint32_t osEE_tp_get_task_max_lock(TaskType task);
+uint32_t osEE_tp_get_task_min_arrival(TaskType task);
+uint32_t osEE_tp_get_isr_max_exec(uint8_t isr_id);
 
 #endif /* OSEE_HAS_TIMING_PROTECTION */
 

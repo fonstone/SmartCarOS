@@ -92,7 +92,9 @@ NvM_WriteBlock → 标准/立即 job 队列
        → DAQ 周期计时或 Xcp_Daq_TriggerEvent 采样 → DTO（可选时间戳）
        → PGM 暂存区 PROGRAM → CRC32 校验 → A/B 切换有效区（旧区保留）
 监控采集：OS 钩子/Scm_Hal_* → CPU/任务/ISR/栈/调度统计 → 阈值 Dlt/Dem 告警
-       → NvM 峰值/故障保存；Scm_BindXcp 注册只读指标区供 XCP 实时读取
+       → NvM 峰值/故障/DFX 状态保存；Scm_BindXcp/Scm_BindDfxXcp 注册只读指标区
+OS 扩展：TP 预算/峰值 → ProtectionHook/ARI/DFX 快照 → Scm_ReportProtectionError
+       ↳ DLT 日志 / Dem 保护故障 / XCP 只读状态；ARTI 256 槽事件环供离线回放
 ```
 
 ## 3. BSW 模块约定
@@ -100,7 +102,9 @@ NvM_WriteBlock → 标准/立即 job 队列
 - 每模块 `api/<Mod>.h` + `src/<Mod>.c`，配置常量集中在 `Bsw_Config.h` 或模块内部静态表。
 - 公开 API 返回 `Std_ReturnType`；参数错误经 `Det_ReportError`。
 - 所有模块可独立编译，主机 gcc 验证；无动态内存、无 OS 头依赖。
-- 与 OS 的边界：`SchM` 提供主函数调度与互斥区；`Scm` 通过弱 HAL 钩子读取 OS 指标。
+- 与 OS 的边界：`SchM` 提供主函数调度与互斥区；`Scm` 通过弱 HAL 钩子读取 OS 指标，
+  `Scm_ReportProtectionError/ReportDfxEvent/StoreDfxSnapshot` 接收 OS 扩展与 DFX 事件并联动
+  DLT/Dem/XCP/NvM，OS 侧仅通过 `OSEE_HAS_BSW_HOOKS` 弱集成桥调用，不引入 BSW 头依赖。
 
 ## 4. OS 层
 
@@ -122,7 +126,17 @@ NvM_WriteBlock → 标准/立即 job 队列
 - `pkg/std/kernel/ee_std_get_kernel_and_core.h`：KDB/CCB/CDB 获取、内核锁/核锁标准实现。
 - `pkg/std/kernel/ee_std_activation_cb.[ch]`：任务激活包装、未终止任务兜底、Idle 包装。
 - `pkg/std/kernel/ee_std_init_stack.[ch]`：0xA5 哨兵栈初始化与系统栈处理。
-- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、溢出检测、峰值统计（`OsEE_SCB::stack_usage`）。
+- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、指针边界与溢出检测、任务/ISR/异常/系统栈
+  上下文、峰值字节与峰值百分比查询（`osEE_stack_get_peak_percent`）。
+- `pkg/kernel/oo/ee_oo_tp.*`：任务执行/到达/锁定预算与峰值、ISR 执行预算、锁嵌套计数、
+  报告去重；挂接任务切换、关中断/资源/自旋锁与 Cortex-M ISR 分发。
+- `pkg/kernel/oo/ee_oo_trace.*`：ARTI 256 槽环形事件缓冲（原子写入、溢出丢弃最旧）、
+  任务/ISR/资源/保护错误埋点与 ORTI 查询接口。
+- `pkg/std/kernel/ee_std_dfx.*`：统一 `Dfx_RegDumpType`、帧指针栈回溯、`Dfx_ErrorSnapshotType`
+  （魔数 `DFX0` + CRC32）、性能计数器与 DLT/XCP/NvM/Bridge 弱钩子；Cortex-M 强实现位于
+  `pkg/arch/cortex-m/ee_cortex_m_dfx.c`。
+- `pkg/kernel/oo/ee_oo_protection.*`：统一多参数保护入口（兼容历史单参数调用宏）、重入关机、
+  ProtectionHook 策略分发、ApplicationHook/UserHook 注册与 ErrorHook 联动。
 - `pkg/std/ee_std.h`：std 收集头，`kernel/oo` 经 `ee_kernel.h` 使用。
 - `pkg/kernel/oo/ee_os_<obj>_{types_api,types_kernel,api,kernel}.*`：
   对象分层（task/scheduler/irq/resource/spinlock/event/counter/alarm/st/

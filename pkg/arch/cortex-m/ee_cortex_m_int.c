@@ -6,6 +6,10 @@
 #include "ee_internal.h"
 #include "ee_cortex_m_irq_asm.h"
 
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif /* OSEE_HAS_ARTI */
+
 #define OSEE_CORTEX_M_HND_ARRAY_SIZE (OSEE_CORTEX_M_MAX_SRC_ID)
 
 static OsEE_cortex_m_hnd_type
@@ -101,6 +105,12 @@ void osEE_cortex_m_dispatch_isr(OsEE_isr_src_id source_id)
     if (source_id >= OSEE_CORTEX_M_HND_ARRAY_SIZE) {
         return;
     }
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_isr_enter((uint8_t)source_id);
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_ISR_ENTER, source_id, 0U, 0U);
+#endif /* OSEE_HAS_ARTI */
     p_hnd = &osEE_cortex_m_isr_vectors[source_id];
     if (p_hnd->cat == OSEE_CORTEX_M_ISR_CAT_2) {
         TaskType const tid = p_hnd->hnd.tid;
@@ -112,6 +122,16 @@ void osEE_cortex_m_dispatch_isr(OsEE_isr_src_id source_id)
             p_hnd->hnd.p_hnd_func();
         }
     }
+#if (defined(OSEE_HAS_STACK_MONITORING))
+    (void)osEE_stack_check_context(OSEE_STACK_CONTEXT_ISR,
+                                   (const OsEE_stack *)osEE_get_SP());
+#endif /* OSEE_HAS_STACK_MONITORING */
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_isr_exit((uint8_t)source_id);
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_ISR_EXIT, source_id, 0U, 0U);
+#endif /* OSEE_HAS_ARTI */
     if (source_id >= OSEE_CORTEX_M_OVERALL_EXC_NUM) {
         osEE_cortex_m_nvic_clear_pending(
             (OsEE_reg)(source_id - OSEE_CORTEX_M_OVERALL_EXC_NUM));

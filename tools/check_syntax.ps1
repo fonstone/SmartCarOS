@@ -67,9 +67,12 @@ $osSources = @(
     "pkg/kernel/oo/ee_oo_spinlock.c",
     "pkg/kernel/oo/ee_oo_ioc.c",
     "pkg/kernel/oo/ee_oo_sched_entry_points.c",
+    "pkg/kernel/oo/ee_oo_tp.c",
+    "pkg/kernel/oo/ee_oo_trace.c",
     "pkg/std/kernel/ee_std_change_context.c",
     "pkg/std/kernel/ee_std_activation_cb.c",
-    "pkg/std/kernel/ee_std_stack_monitoring.c"
+    "pkg/std/kernel/ee_std_stack_monitoring.c",
+    "pkg/std/kernel/ee_std_dfx.c"
 )
 
 $osChecked = 0

@@ -85,12 +85,13 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 项 | 结果 |
 | --- | --- |
 | LIB 主机编译 | `gcc -std=c99 -Wall -Wextra` 通过 |
-| BSW 全量编译+链接 | 103 个源文件，`build/smartcaros_tests.exe` 链接成功 |
-| 语法扫描 | `tools/check_syntax.ps1`：83 个 LIB/BSW + 14 个 OS 内核文件，0 失败 |
-| 编码规范扫描 | `tools/check_standard.ps1`：438 文件，0 违规 |
-| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：108 文件，0 失败 |
+| BSW 全量编译+链接 | 108 个源文件，`build/smartcaros_tests.exe` 链接成功 |
+| 语法扫描 | `tools/check_syntax.ps1`：83 个 LIB/BSW + 17 个 OS 内核文件，0 失败 |
+| 编码规范扫描 | `tools/check_standard.ps1`：441 文件，0 违规 |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：119 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 90 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 104 项全通过（含 ASan/UBSan） |
+| OS 扩展与 DFX | TP/ARTI/DFX/栈监控/保护钩子与 Scm 通道；`test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项通过 |
 | OS 启动与关机 | 五态状态机、KDB/CCB/Idle 数据初始化、多核三屏障、应用模式解析、StartOS 自动启动、分级关机/ControlIdle（`test_os_startup.c` 8 项通过） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
 | 网络管理补全 | 通用 Nm/CanNm/UdpNm/LinNm/J1939Nm/J1939Rm/OsekNM/Pnc（PN 向量、PNC 三态与网关映射、J1939 地址仲裁、OSEK 令牌环） |
@@ -121,7 +122,9 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
   默认保持项目紧凑帧，标准 29-bit CAN ID/64-bit NAME 需通过 `J1939Nm_SetWireMode` 显式启用。
 - BSW 标定与监控：Xcp 发送经 `Xcp_Hal_Transmit` 弱符号，目标板需接入 PduR/SoAd 与 CAN/以太网；
   PGM 默认使用静态 A/B 双区暂存，量产需按项目映射 Flash/Fee 持久落盘；Scm 的 OS 指标经
-  `Scm_Hal_*` 与内核钩子注入，NV 映像经 `Scm_Hal_NvRead/Write` 映射到 NvM 块。
+  `Scm_Hal_*`、内核钩子与 `Scm_ReportProtectionError/ReportDfxEvent/StoreDfxSnapshot` 注入，
+  NV 映像经 `Scm_Hal_NvRead/Write` 映射到 NvM 块；OS 扩展通过 `OSEE_HAS_BSW_HOOKS` 弱桥联动
+  DLT/Dem/XCP，目标若独立构建 BSW/OS 需自行实现对应弱钩子。
 - BSW 安全栈：KeyM 默认使用静态模拟 NV 代次块（逻辑块 0x40..0x4F，每密钥两代），
   目标板需覆盖 `KeyM_Hal_ReadBlock/WriteBlock` 接入 NvM/HSM/Fee 并保证写入失败时旧代有效；
   `Fvm_Hal_TriggerKeyUpdate` 需接入密钥更新/新鲜度复位流程；`Crypto_Hal_GetEntropy`

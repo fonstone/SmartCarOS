@@ -17,6 +17,10 @@
 #define OSEE_CORTEX_M_CSTART_WEAK
 #endif
 
+#ifndef OSEE_CORTEX_M_SYSTEM_STACK_SIZE
+#define OSEE_CORTEX_M_SYSTEM_STACK_SIZE 2048U
+#endif
+
 extern uint32_t __bss_start__[];
 extern uint32_t __bss_end__[];
 extern uint32_t __data_start__[];
@@ -118,8 +122,21 @@ void osEE_C_init(void)
     osEE_clear_bss_and_load_data();
     osEE_kernel_data_init();
 
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK))
     osEE_protection_init();
+#endif
+#if (defined(OSEE_HAS_STACK_MONITORING))
+    {
+        OsEE_stack *p_bos = (OsEE_stack *)osee_core0_sys_stack_bottom;
+        OsEE_stack *p_tos = (OsEE_stack *)(p_bos -
+            (OSEE_CORTEX_M_SYSTEM_STACK_SIZE / sizeof(OsEE_stack)));
+        osEE_stack_register_context(OSEE_STACK_CONTEXT_ISR, p_tos, p_bos);
+        osEE_stack_register_context(OSEE_STACK_CONTEXT_EXCEPTION,
+                                    p_tos, p_bos);
+        osEE_stack_register_context(OSEE_STACK_CONTEXT_SYSTEM, p_tos, p_bos);
+    }
 #endif
     osEE_cortex_m_soc_init();
     osEE_cortex_m_int_init();

@@ -23,6 +23,8 @@ $featureLines = @(
     "#define OSEE_HAS_TIMING_PROTECTION",
     "#define OSEE_HAS_ARTI",
     "#define OSEE_HAS_DFX",
+    "#define OSEE_HAS_STACK_MONITORING",
+    "#define OSEE_HAS_PROTECTION_HOOK",
     "#define OSEE_EXTENDED_STATUS"
 )
 $single = @("#ifndef OSEE_OSCFG_H", "#define OSEE_OSCFG_H", "#define OSEE_SINGLECORE") +
@@ -108,7 +110,10 @@ $kernelFiles = @(
     "pkg/kernel/oo/ee_oo_api_osek.c",
     "pkg/kernel/oo/ee_oo_multicore.c",
     "pkg/kernel/oo/ee_oo_schedule_table.c",
-    "pkg/kernel/oo/ee_oo_protection.c"
+    "pkg/kernel/oo/ee_oo_protection.c",
+    "pkg/kernel/oo/ee_oo_tp.c",
+    "pkg/kernel/oo/ee_oo_trace.c",
+    "pkg/std/kernel/ee_std_dfx.c"
 )
 Run-Check $singleDir "pkg/arch/cortex-m/soc/s32k1xx" "OS_EE_ARCH_CORTEX_M_S32K1XX" $kernelFiles
 Run-Check $multiDir "pkg/arch/cortex-m/soc/s32k3xx" "OS_EE_ARCH_CORTEX_M_S32K3XX" $kernelFiles

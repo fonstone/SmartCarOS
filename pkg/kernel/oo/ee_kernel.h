@@ -66,6 +66,12 @@
 #include "ee_oo_tp.h"
 #endif /* OSEE_HAS_TIMING_PROTECTION */
 
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK))
+#include "ee_oo_protection.h"
+#endif /* protection APIs */
+
 FUNC(void, OS_CODE)
   osEE_change_context_from_running
 (
@@ -344,6 +350,9 @@ LOCAL_INLINE FUNC(void, OS_CODE)
     ErrorHook(Error);
     p_ccb->os_context = prev_os_ctx;
   }
+#if (defined(OSEE_HAS_PROTECTION_HOOK))
+  osEE_call_user_hook(Error);
+#endif /* OSEE_HAS_PROTECTION_HOOK */
 #else
   ((void)p_ccb);
   ((void)Error);

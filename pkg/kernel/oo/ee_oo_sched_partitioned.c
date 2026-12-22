@@ -53,6 +53,10 @@
 
 #include "ee_internal.h"
 
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif /* OSEE_HAS_ARTI */
+
 static FUNC(OsEE_bool, OS_CODE)
   osEE_scheduler_task_activated_insert_rq
 (
@@ -103,6 +107,10 @@ FUNC(StatusType, OS_CODE)
     CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA) p_curr_tcb  = p_curr->p_tcb;
 
     ++p_tcb_act->current_num_of_act;
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_TASK_ACTIVATE, (uint16_t)p_tdb_act->tid,
+                           (uint16_t)p_tdb_act->ready_prio, 0U);
+#endif /* OSEE_HAS_ARTI */
 
 #if (!defined(OSEE_SINGLECORE))
     /* Check if this is a remote activation */
@@ -139,6 +147,10 @@ FUNC(StatusType, OS_CODE)
 
       osEE_unlock_core(p_cdb);
 
+#if (defined(OSEE_HAS_ARTI))
+      osEE_arti_record_event(ARTI_EVENT_TASK_PREEMPT, (uint16_t)p_curr->tid,
+                             (uint16_t)p_tdb_act->tid, 0U);
+#endif /* OSEE_HAS_ARTI */
 #if (defined(OSEE_HAS_EVENTS))
       osEE_event_reset_mask(p_tdb_act->p_tcb);
 #endif /* OSEE_HAS_EVENTS */
@@ -147,6 +159,10 @@ FUNC(StatusType, OS_CODE)
       /* Actually Insert the activated in READY Queue */
       osEE_scheduler_task_activated_insert_rq(p_cdb, p_ccb, p_tdb_act,
         p_tcb_act);
+#if (defined(OSEE_HAS_ARTI))
+      osEE_arti_record_event(ARTI_EVENT_TASK_READY, (uint16_t)p_tdb_act->tid,
+                             (uint16_t)p_tcb_act->current_prio, 0U);
+#endif /* OSEE_HAS_ARTI */
     }
     ev = E_OK;
   } else {
@@ -174,6 +190,10 @@ FUNC_P2VAR(OsEE_TDB, OS_APPL_DATA, OS_CODE)
   (*p_sn_blocked) = osEE_scheduler_core_pop_running(p_cdb, &p_ccb->rq);
 
   p_tdb_blocked->p_tcb->status = OSEE_TASK_WAITING;
+#if (defined(OSEE_HAS_ARTI))
+  osEE_arti_record_event(ARTI_EVENT_TASK_WAIT, (uint16_t)p_tdb_blocked->tid,
+                         0U, 0U);
+#endif /* OSEE_HAS_ARTI */
 
   osEE_unlock_core(p_cdb);
 
@@ -200,6 +220,10 @@ FUNC(OsEE_bool, OS_CODE)
 
   p_tcb_released->status       = OSEE_TASK_READY_STACKED;
   p_tcb_released->current_prio = p_tdb_released->ready_prio;
+#if (defined(OSEE_HAS_ARTI))
+  osEE_arti_record_event(ARTI_EVENT_TASK_READY, (uint16_t)p_tdb_released->tid,
+                         (uint16_t)p_tcb_released->current_prio, 0U);
+#endif /* OSEE_HAS_ARTI */
 
   /* Touch unused parameters */
   (void)p_kdb;
@@ -346,6 +370,10 @@ FUNC(OsEE_bool, OS_CODE)
 
     osEE_unlock_core(p_cdb);
 
+#if (defined(OSEE_HAS_ARTI))
+    osEE_arti_record_event(ARTI_EVENT_TASK_PREEMPT, (uint16_t)p_curr->tid,
+                           (uint16_t)p_prev->tid, 0U);
+#endif /* OSEE_HAS_ARTI */
     osEE_change_context_from_running(p_prev, p_curr);
 
     is_preemption = OSEE_TRUE;

@@ -29,7 +29,7 @@
 | C | 任务/调度/上下文切换 | `ee_oo_scheduler.c`、`ee_oo_sched_*`、`ee_std_change_context.c` | 已实现（沿用） |
 | C | oo 对象分层（附录 A） | `pkg/kernel/oo/ee_os_*`、`ee_kernel.h` CCB 扩展 | 已实现（15 对象 api/kernel/types） |
 | C | std 对象获取/激活包装 | `pkg/std/kernel/ee_std_get_kernel_and_core.h`、`ee_std_activation_cb.*` | 已实现 |
-| C | 栈初始化/监控 | `pkg/std/kernel/ee_std_init_stack.*`、`ee_std_stack_monitoring.*` | 已实现（哨兵/峰值/覆盖宏） |
+| C | 栈初始化/监控 | `pkg/std/kernel/ee_std_init_stack.*`、`ee_std_stack_monitoring.*` | 已实现（任务/ISR/异常/系统栈哨兵、边界、峰值与使用率） |
 | D | ISR1/ISR2/中断 API | `pkg/kernel/oo/ee_oo_api_osek.c`、arch 中断 | 已实现（沿用） |
 | E | Resource/Event | `ee_oo_api_osek.c`、`ee_kernel_types.h` | 已实现（沿用） |
 | E | Spinlock | `pkg/kernel/oo/ee_oo_spinlock.*` | 已实现（公开 API Get/Release/Try） |
@@ -38,16 +38,16 @@
 | F | Schedule Table | `pkg/kernel/oo/ee_oo_schedule_table.*` | 已实现（公开 API + Counter tick 驱动） |
 | G | 多核 | `ee_oo_sched_global.c`、`ee_oo_multicore.*` | 已实现（StartCore/ShutdownAllCores） |
 | G | 跨核 RPC/IPC | `pkg/kernel/oo/ee_oo_rpc.*` | 已实现（同步/异步队列 + 安全点分发） |
-| H | OS-Application/ACL/保护钩子 | `pkg/kernel/oo/ee_oo_protection.*` | 已实现 |
+| H | OS-Application/ACL/保护钩子 | `ee_oo_protection.*` | 已实现（统一入口/重入关机/策略与钩子注册） |
 | H | 服务保护/Trusted Function | `ee_oo_protection.*` | 已实现（服务保护 API + 可信函数表） |
 | H | MMU | `pkg/drivers/mmu/Mm_Mmu.*` | 已实现 |
 | H | SMMU | `pkg/drivers/smmu/Mm_Smmu.*` | 已实现 |
 | H | MPU/PMP | `pkg/drivers/mpu`、`pkg/drivers/pmp` | 已实现（区域表/使能/应用切换；目标区域配置需集成） |
-| H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现 |
+| H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现（全场景上下文 + 百分比峰值查询） |
 | I | StartOS/ShutdownOS | `ee_os_start_and_down_kernel.*`、`ee_oo_api_osek.c` | 已实现（五态/三屏障/模式/自动启动/关机/Idle/钩子） |
-| J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（执行/到达/锁定预算） |
-| J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（事件环形缓冲） |
-| J | DFX | `pkg/std/kernel/ee_std_dfx.*`、`Scm`、`Det` | 已实现 |
+| J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（任务执行/到达/锁定预算、ISR 预算、执行/锁定/到达峰值、临界区/资源/自旋锁埋点） |
+| J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（256 槽事件环、溢出覆盖、任务/ISR/资源/错误埋点、ORTI 查询） |
+| J | DFX | `ee_std_dfx.*`、`ee_cortex_m_dfx.c`、`Scm` | 已实现（寄存器/栈回溯/CRC32 快照/DLT/Dem/XCP/NvM） |
 | arch | Cortex-M HAL | `pkg/arch/cortex-m/ee_cortex_m_*`、`ISA/*` | 已实现（源码+主机语法验证） |
 | arch | SoC 平台 | `pkg/arch/cortex-m/soc/{s32k1xx,s32k3xx,s32gxx,hi7xxx,hc32f4xx}` | 已实现（LUT/门控/定时器/中断/多核） |
 
@@ -145,20 +145,21 @@
 | 模块 | 路径 | 状态 |
 | --- | --- | --- |
 | Xcp | `BSW/cal/Xcp` | 已实现（CAN/Eth 双传输、会话/资源/诊断互斥、种子密钥、标定页/MTA、周期/事件 DAQ/时间戳、PGM A/B 双区/CRC32 校验、只读指标映射与统计） |
-| Scm | `BSW/cal/Scm` | 已实现（CPU/任务/ISR/栈/调度指标、内核钩子、Dlt/Dem 阈值告警、NvM 峰值/故障持久化、XCP 只读指标区） |
+| Scm | `BSW/cal/Scm` | 已实现（CPU/任务/ISR/栈/调度指标、内核钩子、Dlt/Dem 阈值告警、NvM 峰值/故障/DFX 持久化、XCP 指标与 DFX 只读区、OS 保护错误上报联动） |
 
 ## R. 集成验收
 
 | 项 | 证据 | 状态 |
 | --- | --- | --- |
 | LIB 编译 | gcc `-Wall -Wextra` 通过 | 已验证 |
-| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 LIB/BSW + 14 OS 内核文件 0 失败） |
-| 主机测试 | `tests/host/test_*.c`（10 个文件，含 test_main） | WSL Linux gcc 运行 90 项全通过（ASan/UBSan 通过） |
-| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（438 文件 0 违规） |
-| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC+启动关机内核） | 已验证（108 文件 0 失败） |
+| BSW 全量语法 | `tools/check_syntax.ps1` | 已验证（83 LIB/BSW + 17 OS 内核文件 0 失败） |
+| 主机测试 | `tests/host/test_*.c`（12 个文件，含 test_main） | WSL Linux gcc 运行 104 项全通过（ASan/UBSan 通过） |
+| 编码规范 | UTF-8/LF/4 空格/分节/命名 | 已验证（441 文件 0 违规） |
+| Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`（核心+ISA+5 SoC+扩展内核） | 已验证（119 文件 0 失败） |
 | 网络管理验收 | 统一五态状态机、PN/PNC 与网关桥接、J1939 仲裁、OSEK 直接/环模式 | 已验证（`test_nm_stack.c` 9 项用例全通过） |
 | 诊断栈验收 | Dcm 定时/安全/服务、Dem 去抖/老化/冻结帧/NvM、FiM/Dlt/Det、J1939Dcm、DoIP 端到端 | 已验证（`test_diag_stack.c` 5 项用例全通过） |
 | 安全加密栈验收 | 标准向量/密钥生命周期/驱动路由异步/服务/持久化/SecOC/IdsM/E2E 状态机 | 已验证（`test_crypto_stack.c` 8 项全通过） |
 | 标定与监控栈验收 | 会话安全/资源互斥/标定页/传输切换、DAQ 周期与事件/时间戳、PGM A/B 双区/CRC32、Scm 指标/告警/持久化/XCP 映射 | 已验证（`test_cal_stack.c` 4 项全通过） |
 | OS 启动与关机验收 | I1 五态与数据初始化/I2 三屏障自动启动钩子/I3 分级关机与多核关机/I4 ControlIdle 模式解析 | 已验证（`test_os_startup.c` 8 项全通过；多核专项自测通过） |
+| OS 扩展与 DFX 验收 | TP/ARTI/ORTI/DFX/栈监控/钩子 J1–J4 | 已验证（`test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

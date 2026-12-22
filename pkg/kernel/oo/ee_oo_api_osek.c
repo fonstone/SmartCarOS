@@ -55,6 +55,10 @@
 #include "ee_kernel.h"
 #include "ee_get_kernel_and_core.h"
 
+#if (defined(OSEE_HAS_ARTI))
+#include "ee_oo_trace.h"
+#endif /* OSEE_HAS_ARTI */
+
 /* [SWS_Os_00299] The Operating System module shall provide the services
    DisableAllInterrupts(), EnableAllInterrupts(), SuspendAllInterrupts(),
    ResumeAllInterrupts() prior to calling StartOS() and after calling
@@ -69,6 +73,9 @@ FUNC(void, OS_CODE)
   CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb = p_cdb->p_ccb;
   /* Disable Immediately for Atomicity */
   osEE_hal_disableIRQ();
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+  osEE_tp_lock_start();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
   ++p_ccb->d_isr_all_cnt;
   return;
 }
@@ -90,6 +97,11 @@ FUNC(void, OS_CODE)
 
   if (p_ccb->d_isr_all_cnt > 0U) {
     --p_ccb->d_isr_all_cnt;
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    if (p_ccb->d_isr_all_cnt == 0U) {
+      osEE_tp_lock_stop();
+    }
+#endif /* OSEE_HAS_TIMING_PROTECTION */
     osEE_hal_enableIRQ();
   } else {
     osEE_end_primitive(flags);
@@ -108,6 +120,9 @@ FUNC(void, OS_CODE)
   if (p_ccb->s_isr_all_cnt == 0U) {
     CONST(OsEE_reg, AUTOMATIC) flags = osEE_hal_suspendIRQ();
     p_ccb->prev_s_isr_all_status = flags;
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_lock_start();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
     ++p_ccb->s_isr_all_cnt;
   } else if (p_ccb->s_isr_all_cnt < OSEE_MAX_BYTE) {
     ++p_ccb->s_isr_all_cnt;
@@ -125,6 +140,9 @@ FUNC(void, OS_CODE)
 
   if (p_ccb->s_isr_all_cnt > 0U) {
     if (--p_ccb->s_isr_all_cnt == 0U) {
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+      osEE_tp_lock_stop();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
       osEE_hal_resumeIRQ(p_ccb->prev_s_isr_all_status);
     }
   }
@@ -142,6 +160,9 @@ FUNC(void, OS_CODE)
   if (p_ccb->s_isr_os_cnt == 0U) {
     CONST(OsEE_reg, AUTOMATIC) flags = osEE_hal_begin_nested_primitive();
     p_ccb->prev_s_isr_os_status = flags;
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+    osEE_tp_lock_start();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
     ++p_ccb->s_isr_os_cnt;
   } else if (p_ccb->s_isr_os_cnt < OSEE_MAX_BYTE) {
     ++p_ccb->s_isr_os_cnt;
@@ -159,6 +180,9 @@ FUNC(void, OS_CODE)
 
   if (p_ccb->s_isr_os_cnt > 0U) {
     if (--p_ccb->s_isr_os_cnt == 0U) {
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+      osEE_tp_lock_stop();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
       osEE_hal_end_nested_primitive(p_ccb->prev_s_isr_os_status);
     }
   }
@@ -495,6 +519,13 @@ FUNC(StatusType, OS_CODE)
       p_mtx_mcb->locked     = OSEE_TRUE;
 #endif /* OSEE_HAS_CHECKS */
       p_tcb->p_first_mtx    = p_mtx;
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+      osEE_tp_lock_start();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+#if (defined(OSEE_HAS_ARTI))
+      osEE_arti_record_event(ARTI_EVENT_RESOURCE_GET, (uint16_t)ResID,
+                             (uint16_t)p_tcb->current_prio, 0U);
+#endif /* OSEE_HAS_ARTI */
 
       ev = E_OK;
     }
@@ -570,6 +601,13 @@ FUNC(StatusType, OS_CODE)
 #if (defined(OSEE_HAS_CHECKS))
       p_mtx_mcb->locked = OSEE_FALSE;
 #endif /* OSEE_HAS_CHECKS */
+#if (defined(OSEE_HAS_TIMING_PROTECTION))
+      osEE_tp_lock_stop();
+#endif /* OSEE_HAS_TIMING_PROTECTION */
+#if (defined(OSEE_HAS_ARTI))
+      osEE_arti_record_event(ARTI_EVENT_RESOURCE_RELEASE, (uint16_t)ResID,
+                             (uint16_t)p_tcb->current_prio, 0U);
+#endif /* OSEE_HAS_ARTI */
       /* Preemption point */
       (void)osEE_scheduler_task_preemption_point(p_kdb, p_cdb);
 

@@ -77,7 +77,8 @@ FUNC(void, OS_CODE)
   osEE_task_time_stop(p_from);
 
 #if (defined(OSEE_HAS_ARTI))
-  osEE_trace_record(OSEE_TRACE_TASK_STOP, (uint16_t)p_from->tid, 0U);
+  osEE_arti_record_event(ARTI_EVENT_TASK_TERMINATE, (uint16_t)p_from->tid,
+                         0U, 0U);
 #endif
 
   if (p_from->task_type != OSEE_TASK_TYPE_ISR2) {

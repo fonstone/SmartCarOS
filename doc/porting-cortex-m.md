@@ -19,7 +19,8 @@ pkg/arch/cortex-m/
   ee_cortex_m_systick.h            SysTick 寄存器 API
   ee_cortex_m_cstart.c             C 运行库初始化、kernel_data_init、StartOS
   ee_cortex_m_ipl_hal_internal.h   BASEPRI/PRIMASK 与 virt→hw 优先级
-  ee_cortex_m_swfrt.h/.c           自由运行计数器与 TP tick
+  ee_cortex_m_swfrt.h/.c           自由运行计数器与 TP/ARTI/DFX tick
+  ee_cortex_m_dfx.c                寄存器转储、帧指针回溯、DWT 周期计数
   ee_cortex_m_mp_internal.h/.c     MPU/OS-Application HAL 公共接口
   ee_cortex_m_spinlock_hal.h       LDREX/STREX 自旋锁
   ee_cortex_m_sema42.h             SEMA42 硬件信号量
@@ -73,7 +74,9 @@ callee-saved 寄存器与 xPSR/SP/CONTROL。汇编提供 `osEE_hal_save_vcontext
 - TIM6 版（HC32F4xx）：`ee_cortex_m_tim_soc_internal.c` 的 TIM6U1-U4 基址、
   `PWC_FCG2` 时钟掩码与 `MAX_PERIOD` 表；
 - SWFRT：`ee_cortex_m_swfrt.c`，默认读取 DWT CYCCNT，SoC 可强覆盖
-  `osEE_soc_swfrt_get_current_time` 读取 STM CNT，供 TP 使用。
+  `osEE_soc_swfrt_get_current_time` 读取 STM CNT，供 TP/ARTI/DFX 使用。
+- SysTick handler 在每次 tick 调用 `osEE_tp_tick`、系统栈监控与 ARTI ISR 事件；
+  HardFault 路径在保护入口/DFX 快照前检查异常栈上下文。
 
 ## 5. MPU 与多核
 
@@ -101,8 +104,9 @@ callee-saved 寄存器与 xPSR/SP/CONTROL。汇编提供 `osEE_hal_save_vcontext
 1. `ee_cortex_m_start.S`：`cpsid i`、清寄存器、取核 ID、设 MSP 为
    `osee_core0_sys_stack_bottom`、`bl osEE_C_init`、初始化 FPU/VTOR、`bl main`；
 2. `osEE_C_init`：清 BSS/拷 data → `osEE_kernel_data_init` →
-   `osEE_protection_init` / `osEE_cortex_m_mpu_init` → `osEE_cortex_m_soc_init` →
-   `osEE_cortex_m_int_init`；
+   `osEE_protection_init` / 系统/ISR/异常栈上下文注册 → `osEE_cortex_m_mpu_init` →
+   `osEE_cortex_m_soc_init` → `osEE_cortex_m_int_init`；
+   ISR 分发在进入/退出时分别打点 TP、ARTI 与 ISR 栈监控；
 3. `osEE_cpu_startos`：`osEE_std_cpu_startos` → 中断配置 → 系统定时器启动；
 4. `StartOS`：五态校验 → 多核三屏障 → 主核 `StartupHook`/自动启动（Alarm/ST/Task）
    与从核模式校验 → IOC 初始化 → Idle 启动；`ShutdownOS` 按计数器/Alarm/ST/任务/
@@ -115,4 +119,4 @@ callee-saved 寄存器与 xPSR/SP/CONTROL。汇编提供 `osEE_hal_save_vcontext
 执行 `powershell -ExecutionPolicy Bypass -File tools/check_cortex_m_syntax.ps1`，
 在主机 gcc 下对核心 C、ISA 与 5 个 SoC C 文件执行
 `gcc -std=c99 -Wall -Wextra -Wno-unused-parameter -DOS_EE_BUILD -fsyntax-only`，
-共 108 个文件，0 失败。
+共 119 个文件，0 失败。
