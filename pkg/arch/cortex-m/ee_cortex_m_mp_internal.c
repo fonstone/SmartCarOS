@@ -66,7 +66,7 @@ OSEE_MP_WEAK OsEE_bool osEE_cortex_m_mpu_set_region(uint8_t region,
     if ((attr & 0x04UL) == 0U) {
         rasr |= (1UL << 16U);
     } else {
-        rasr |= (1UL << 17U) | (1UL << 18U);
+        rasr |= (7UL << 16U);
     }
     OSEE_CORTEX_M_REG32(OSEE_CORTEX_M_MPU_V7_RNR) = (uint32_t)region;
     OSEE_CORTEX_M_REG32(OSEE_CORTEX_M_MPU_V7_RBAR) = (uint32_t)base;

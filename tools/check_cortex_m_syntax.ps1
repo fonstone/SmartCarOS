@@ -19,12 +19,16 @@ $featureLines = @(
     "#define OSEE_HAS_SPINLOCKS",
     "#define OSEE_HAS_MEMORY_PROTECTION",
     "#define OSEE_HAS_SERVICE_PROTECTION",
+    "#define OSEE_HAS_PROTECTION_HOOK",
+    "#define OSEE_HAS_OS_APPLICATIONS",
+    "#define OSEE_HAS_TRUSTED_FUNCTION",
+    "#define OSEE_HAS_MPU",
+    "#define OSEE_HAS_PERIPHERAL_PROTECTION",
     "#define OSEE_HAS_SYSTEM_TIMER",
     "#define OSEE_HAS_TIMING_PROTECTION",
     "#define OSEE_HAS_ARTI",
     "#define OSEE_HAS_DFX",
     "#define OSEE_HAS_STACK_MONITORING",
-    "#define OSEE_HAS_PROTECTION_HOOK",
     "#define OSEE_EXTENDED_STATUS"
 )
 $single = @("#ifndef OSEE_OSCFG_H", "#define OSEE_OSCFG_H", "#define OSEE_SINGLECORE") +

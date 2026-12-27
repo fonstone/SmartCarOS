@@ -6,6 +6,8 @@
 #include "ee_std_stack_monitoring.h"
 #include "ee_std_get_kernel_and_core.h"
 
+#undef osEE_stack_update_peak
+
 #if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
     (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
     (defined(OSEE_HAS_PROTECTION_HOOK))
@@ -131,8 +133,9 @@ OSEE_STACK_WEAK MemSize osEE_hal_get_stack_usage(
   return osEE_stack_get_usage(p_tos, p_bos, sp);
 }
 
-void osEE_stack_update_peak(MemSize *p_peak, const OsEE_stack *p_tos,
-                            const OsEE_stack *p_bos, const OsEE_stack *sp)
+void osEE_stack_update_peak_ptr(MemSize *p_peak, const OsEE_stack *p_tos,
+                                const OsEE_stack *p_bos,
+                                const OsEE_stack *sp)
 {
   MemSize usage;
 
@@ -143,6 +146,44 @@ void osEE_stack_update_peak(MemSize *p_peak, const OsEE_stack *p_tos,
   usage = osEE_stack_get_usage(p_tos, p_bos, sp);
   if (usage > *p_peak) {
     *p_peak = usage;
+  }
+}
+
+void osEE_stack_update_peak_task(TaskType task_id)
+{
+  OsEE_KDB *p_kdb = osEE_get_kernel();
+  OsEE_TDB *p_tdb;
+  OsEE_SDB *p_sdb;
+  OsEE_SCB *p_scb;
+  OsEE_stack *p_bos;
+  OsEE_stack *p_tos;
+  const OsEE_stack *p_sp;
+  MemSize usage;
+
+  if ((p_kdb == NULL) || (p_kdb->p_tdb_ptr_array == NULL) ||
+      (task_id >= (TaskType)p_kdb->tdb_array_size)) {
+    return;
+  }
+  p_tdb = (*p_kdb->p_tdb_ptr_array)[task_id];
+  if ((p_tdb == NULL) || (p_tdb->hdb.p_sdb == NULL) ||
+      (p_tdb->hdb.p_scb == NULL)) {
+    return;
+  }
+  p_sdb = (OsEE_SDB *)p_tdb->hdb.p_sdb;
+  p_scb = (OsEE_SCB *)p_tdb->hdb.p_scb;
+  if ((p_sdb->p_bos == NULL) || (p_sdb->stack_size == 0U) ||
+      (p_sdb->stack_size == (MemSize)OSEE_SYSTEM_STACK)) {
+    return;
+  }
+  p_bos = (OsEE_stack *)p_sdb->p_bos;
+  p_tos = (OsEE_stack *)((uint8_t *)p_bos - p_sdb->stack_size);
+  p_sp = (const OsEE_stack *)p_scb->p_tos;
+  if (p_sp == NULL) {
+    p_sp = p_bos;
+  }
+  usage = osEE_hal_get_stack_usage(p_tos, p_bos, p_sp);
+  if (usage > p_scb->stack_usage) {
+    p_scb->stack_usage = usage;
   }
 }
 
@@ -313,9 +354,9 @@ uint8_t osEE_stack_get_context_peak_percent(OsEE_StackContextType type)
   return osEE_stack_contexts[type].peak_percent;
 }
 
-void osEE_stack_monitoring(OsEE_CCB *p_ccb)
+static OsEE_bool osEE_stack_check_tdb(OsEE_TDB *p_tdb,
+                                       OsEE_CCB *p_ccb)
 {
-  OsEE_TDB *p_tdb;
   OsEE_HDB *p_hdb;
   OsEE_SDB *p_sdb;
   OsEE_SCB *p_scb;
@@ -325,32 +366,30 @@ void osEE_stack_monitoring(OsEE_CCB *p_ccb)
   MemSize usage;
   OsEE_bool overflow;
 
-  if (p_ccb == NULL) {
-    return;
-  }
-
-  p_tdb = p_ccb->p_curr;
+  (void)p_ccb;
   if (p_tdb == NULL) {
-    return;
+    return OSEE_FALSE;
   }
   p_hdb = (OsEE_HDB *)&p_tdb->hdb;
   p_sdb = p_hdb->p_sdb;
   p_scb = p_hdb->p_scb;
   if ((p_sdb == NULL) || (p_scb == NULL) || (p_sdb->p_bos == NULL)) {
-    return;
+    return OSEE_FALSE;
   }
   if ((p_sdb->stack_size == 0U) ||
       (p_sdb->stack_size == (MemSize)OSEE_SYSTEM_STACK)) {
-    return;
+    return OSEE_FALSE;
   }
 
   p_bos = (OsEE_stack *)p_sdb->p_bos;
   p_tos = (OsEE_stack *)((uint8_t *)p_bos - p_sdb->stack_size);
-  /* In ERIKA the SCB stores the saved stack pointer; use it as SP so the
-   * check also works before the architecture has switched physical SP. */
   p_sp = (const OsEE_stack *)p_scb->p_tos;
   if (p_sp == NULL) {
-    p_sp = (const OsEE_stack *)osEE_get_SP();
+    if (p_tdb->task_type == OSEE_TASK_TYPE_ISR2) {
+      p_sp = (const OsEE_stack *)osEE_get_SP();
+    } else {
+      p_sp = p_bos;
+    }
   }
 
   overflow = osEE_stack_check_overflow(p_tos, p_bos, p_sp);
@@ -365,13 +404,64 @@ void osEE_stack_monitoring(OsEE_CCB *p_ccb)
     extern void osEE_stack_monitoring_error(OsEE_CCB *p_ccb, StatusType error);
     osEE_stack_monitoring_error(p_ccb, E_OS_STACKFAULT);
 #endif
-    return;
+    return OSEE_TRUE;
   }
 
   usage = osEE_hal_get_stack_usage(p_tos, p_bos, p_sp);
   if (usage > p_scb->stack_usage) {
     p_scb->stack_usage = usage;
   }
+  return OSEE_FALSE;
+}
+
+void osEE_stack_monitoring_light(OsEE_CCB *p_ccb)
+{
+  if (p_ccb == NULL) {
+    return;
+  }
+  (void)osEE_stack_check_tdb(p_ccb->p_curr, p_ccb);
+}
+
+void osEE_stack_monitoring(OsEE_CCB *p_ccb)
+{
+  if (p_ccb == NULL) {
+    return;
+  }
+  (void)osEE_stack_check_tdb(p_ccb->p_curr, p_ccb);
+}
+
+void osEE_stack_monitoring_all(void)
+{
+  OsEE_KDB *p_kdb = osEE_get_kernel();
+  OsEE_CDB *p_cdb = osEE_get_curr_core();
+  OsEE_CCB *p_ccb = (p_cdb != NULL) ? p_cdb->p_ccb : NULL;
+  MemSize i;
+  OsEE_StackContextType ctx;
+
+  if ((p_kdb != NULL) && (p_kdb->p_tdb_ptr_array != NULL)) {
+    for (i = 0U; i < p_kdb->tdb_array_size; ++i) {
+      OsEE_TDB *p_tdb = (*p_kdb->p_tdb_ptr_array)[i];
+
+      if ((p_tdb == NULL) ||
+          (p_tdb->task_type == OSEE_TASK_TYPE_IDLE)) {
+        continue;
+      }
+      (void)osEE_stack_check_tdb(p_tdb, p_ccb);
+    }
+  }
+  for (ctx = (OsEE_StackContextType)0;
+       ctx < OSEE_STACK_CONTEXT_NUM; ++ctx) {
+    if ((osEE_stack_contexts[ctx].p_tos != NULL) &&
+        (osEE_stack_contexts[ctx].p_bos != NULL)) {
+      (void)osEE_stack_check_context(ctx,
+                                     osEE_stack_contexts[ctx].p_tos);
+    }
+  }
+}
+
+void osEE_stack_full_scan(void)
+{
+  osEE_stack_monitoring_all();
 }
 
 #if (!(defined(OSEE_HAS_MEMORY_PROTECTION)) && \

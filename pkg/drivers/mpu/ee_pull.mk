@@ -10,4 +10,7 @@
 ifeq ($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/mpu/Mm_Mpu.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/mpu/Mm_Mpu.c
+else ifeq ($(call iseeopt, OSEE_HAS_MPU), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/mpu/Mm_Mpu.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/mpu/Mm_Mpu.c
 endif

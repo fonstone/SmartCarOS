@@ -54,6 +54,50 @@ void osEE_cortex_m_hardfault_handler(void)
     osEE_cortex_m_default_exception();
 }
 
+static void osEE_cortex_m_fault_handler(StatusType error, uint32_t cause)
+{
+#if (defined(OSEE_HAS_STACK_MONITORING))
+    (void)osEE_stack_check_context(OSEE_STACK_CONTEXT_EXCEPTION,
+                                   (const OsEE_stack *)osEE_get_SP());
+#endif /* OSEE_HAS_STACK_MONITORING */
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK))
+    (void)osEE_ar_call_protection_error(error, cause, 0U);
+#elif (defined(OSEE_HAS_DFX))
+    Dfx_SaveErrorSnapshot((uint32_t)error, cause);
+#else
+    (void)error;
+    (void)cause;
+#endif
+    osEE_cortex_m_default_exception();
+}
+
+void MemManage_Handler(void)
+{
+    uint32_t const cfsr = OSEE_CORTEX_M_REG32(OSEE_CORTEX_M_SCB_CFSR);
+    StatusType error = E_OS_PROTECTION_MEMORY;
+
+    if ((cfsr & 0x00000001UL) != 0UL) {
+        error = E_OS_PROTECTION_EXECUTE;
+    }
+    osEE_cortex_m_fault_handler(error, cfsr);
+}
+
+void BusFault_Handler(void)
+{
+    uint32_t const cfsr = OSEE_CORTEX_M_REG32(OSEE_CORTEX_M_SCB_CFSR);
+
+    osEE_cortex_m_fault_handler(E_OS_PROTECTION_MEMORY, cfsr);
+}
+
+void UsageFault_Handler(void)
+{
+    uint32_t const cfsr = OSEE_CORTEX_M_REG32(OSEE_CORTEX_M_SCB_CFSR);
+
+    osEE_cortex_m_fault_handler(E_OS_PROTECTION_EXCEPTION, cfsr);
+}
+
 void osEE_cortex_m_pendsv_handler(void)
 {
     /* PendSV is the Cortex-M deferred reschedule point. */

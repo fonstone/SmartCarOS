@@ -1,6 +1,6 @@
 /**
  * @file    Mm_Mmu.h
- * @brief   SmartCarOs AArch64 MMU 驱动（4KB granule，三级页表）。
+ * @brief   SmartCarOs AArch64 MMU driver（4KB granule，三级页表）。
  *
  * 提供 1GB block → 2MB block → 4KB page 的逐级拆分映射；
  * 页表从调用方提供的静态池分配，不使用动态内存。
@@ -89,17 +89,28 @@ int32_t Mm_MmuInit(void *pool, size_t poolBytes);
  * @return 0 成功，负值失败。
  */
 int32_t Mm_MmuMap(uint64_t virt, uint64_t phys, uint64_t size,
-                  uint32_t attributes);
+                  uint64_t attributes);
 
 /**
- * @brief  仅更新已有叶子项属性。
+ * @brief  仅更新已有叶子项属性（自动拆分大块）。
  */
-int32_t Mm_MmuUpdateMap(uint64_t virt, uint64_t size, uint32_t attributes);
+int32_t Mm_MmuUpdateMap(uint64_t virt, uint64_t size, uint64_t attributes);
 
 /**
- * @brief  解除映射（写入无效描述符）。
+ * @brief  解除映射（写入无效描述符，自动拆分大块）。
  */
 int32_t Mm_MmuUnmap(uint64_t virt, uint64_t size);
+
+/**
+ * @brief  查询虚地址映射信息。
+ * @param  virt  虚拟地址。
+ * @param  pPhys 物理地址输出（可空）。
+ * @param  pAttr 属性输出（可空）。
+ * @param  pSize 所在映射粒度输出（可空）。
+ * @return 0 命中，负值未映射。
+ */
+int32_t Mm_MmuQuery(uint64_t virt, uint64_t *pPhys, uint64_t *pAttr,
+                    uint64_t *pSize);
 
 /**
  * @brief  读取页表基址（TTBR0）。

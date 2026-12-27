@@ -18,6 +18,7 @@ void run_cal_stack_tests(void);
 void run_deferred_items_tests(void);
 void run_os_startup_tests(void);
 void run_os_extension_tests(void);
+void run_os_memory_protection_tests(void);
 void run_bsw_dfx_tests(void);
 void run_bsw_services_tests(void);
 
@@ -33,6 +34,7 @@ int main(void)
     run_deferred_items_tests();
     run_os_startup_tests();
     run_os_extension_tests();
+    run_os_memory_protection_tests();
     run_bsw_dfx_tests();
     run_bsw_services_tests();
 

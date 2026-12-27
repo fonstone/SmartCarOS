@@ -92,9 +92,19 @@ OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/LIB/MemMap/Lib_MemMap.h
 ifeq ($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
-endif
-
-ifeq ($(call iseeopt, OSEE_HAS_SERVICE_PROTECTION), yes)
+else ifeq ($(call iseeopt, OSEE_HAS_SERVICE_PROTECTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+else ifeq ($(call iseeopt, OSEE_HAS_OS_APPLICATIONS), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+else ifeq ($(call iseeopt, OSEE_HAS_TRUSTED_FUNCTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+else ifeq ($(call iseeopt, OSEE_HAS_PERIPHERAL_PROTECTION), yes)
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
+else ifeq ($(call iseeopt, OSEE_HAS_PROTECTION_HOOK), yes)
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/kernel/oo/ee_oo_protection.c
 endif

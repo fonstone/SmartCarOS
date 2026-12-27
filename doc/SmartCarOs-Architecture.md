@@ -138,8 +138,9 @@ OS 扩展：TP 预算/峰值 → ProtectionHook/ARI/DFX 快照 → Scm_ReportPro
 - `pkg/std/kernel/ee_std_get_kernel_and_core.h`：KDB/CCB/CDB 获取、内核锁/核锁标准实现。
 - `pkg/std/kernel/ee_std_activation_cb.[ch]`：任务激活包装、未终止任务兜底、Idle 包装。
 - `pkg/std/kernel/ee_std_init_stack.[ch]`：0xA5 哨兵栈初始化与系统栈处理。
-- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、指针边界与溢出检测、任务/ISR/异常/系统栈
-  上下文、峰值字节与峰值百分比查询（`osEE_stack_get_peak_percent`）。
+- `pkg/std/kernel/ee_std_stack_monitoring.*`：0xA5 哨兵、指针边界与溢出检测、任务切换轻量检查
+  `osEE_stack_monitoring_light`、全任务/ISR/异常/系统栈扫描 `osEE_stack_monitoring_all`、
+  任务峰值更新与百分比查询（`osEE_stack_get_peak_percent`）。
 - `pkg/kernel/oo/ee_oo_tp.*`：任务执行/到达/锁定预算与峰值、ISR 执行预算、锁嵌套计数、
   报告去重；挂接任务切换、关中断/资源/自旋锁与 Cortex-M ISR 分发。
 - `pkg/kernel/oo/ee_oo_trace.*`：ARTI 256 槽环形事件缓冲（原子写入、溢出丢弃最旧）、
@@ -147,16 +148,24 @@ OS 扩展：TP 预算/峰值 → ProtectionHook/ARI/DFX 快照 → Scm_ReportPro
 - `pkg/std/kernel/ee_std_dfx.*`：统一 `Dfx_RegDumpType`、帧指针栈回溯、`Dfx_ErrorSnapshotType`
   （魔数 `DFX0` + CRC32）、性能计数器与 DLT/XCP/NvM/Bridge 弱钩子；Cortex-M 强实现位于
   `pkg/arch/cortex-m/ee_cortex_m_dfx.c`。
-- `pkg/kernel/oo/ee_oo_protection.*`：统一多参数保护入口（兼容历史单参数调用宏）、重入关机、
-  ProtectionHook 策略分发、ApplicationHook/UserHook 注册与 ErrorHook 联动。
+- `pkg/kernel/oo/ee_oo_protection.*`：OS-Application 静态描述符/运行控制块与状态机
+  （终止清理任务/ISR2/Alarm/调度表/计数器和重启任务）、ACL 对象位图与
+  CheckObjectAccess/CheckObjectOwnership/CheckTaskMemoryAccess/CheckISRMemoryAccess、
+  Trusted Function（目标应用上下文切换、优先级上限、嵌套计数、跨核拒绝）、
+  Read/Write/ModifyPeripheral8/16/32 范围与权限校验、统一多参数保护入口（兼容历史单参数调用宏）、
+  重入关机、ProtectionHook 策略分发、ApplicationHook/UserHook 注册与 ErrorHook 联动。
+- `pkg/std/kernel/ee_std_mp.c`：任务切换应用上下文切换、按应用配置 MPU/PMP 区域，
+  以及 `osEE_mmu_*`/`osEE_smmu_*` 驱动封装。
 - `pkg/std/ee_std.h`：std 收集头，`kernel/oo` 经 `ee_kernel.h` 使用。
 - `pkg/kernel/oo/ee_os_<obj>_{types_api,types_kernel,api,kernel}.*`：
   对象分层（task/scheduler/irq/resource/spinlock/event/counter/alarm/st/
   mc/ioc/access_and_owner/protection_hook/osa/start_and_down），
   统一 `OSEE_WRAP` → `osEE_<Obj>_implement` → `osEE_oo_<Obj>` 调用链。
 - 详细实现与代码骨架见 `doc/SmartCarOs-Appendix-A.md`。
-- `pkg/drivers/mmu`：AArch64 4KB granule，1GB→2MB→4KB 逐级拆分。
-- `pkg/drivers/smmu`：SMMUv3 StreamID→STE→CD→页表，命令/寄存器最小集合。
+- `pkg/drivers/mmu`：AArch64 4KB granule，1GB/2MB/4KB 自动粒度映射、块拆分、
+  属性更新/解除映射、TLB 维护与 `Mm_MmuQuery`。
+- `pkg/drivers/smmu`：SMMUv3 StreamID→STE→CD→页表，静态对齐池、两步配置与无效化、
+  属性查询与解除映射。
 - `pkg/arch/cortex-m/`：Cortex-M 体系与 HAL（上下文/异常/NVIC/IPL/MPU/定时器/
   多核信号/SWFRT/TP），`ISA/{armv7-m,armv8-m,nxp-s32k1xx}` 与
   `soc/{s32k1xx,s32k3xx,s32gxx,hi7xxx,hc32f4xx}` 平台适配；

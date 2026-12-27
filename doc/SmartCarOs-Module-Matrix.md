@@ -38,12 +38,13 @@
 | F | Schedule Table | `pkg/kernel/oo/ee_oo_schedule_table.*` | 已实现（公开 API + Counter tick 驱动） |
 | G | 多核 | `ee_oo_sched_global.c`、`ee_oo_multicore.*` | 已实现（StartCore/ShutdownAllCores） |
 | G | 跨核 RPC/IPC | `pkg/kernel/oo/ee_oo_rpc.*` | 已实现（同步/异步队列 + 安全点分发） |
-| H | OS-Application/ACL/保护钩子 | `ee_oo_protection.*` | 已实现（统一入口/重入关机/策略与钩子注册） |
-| H | 服务保护/Trusted Function | `ee_oo_protection.*` | 已实现（服务保护 API + 可信函数表） |
-| H | MMU | `pkg/drivers/mmu/Mm_Mmu.*` | 已实现 |
-| H | SMMU | `pkg/drivers/smmu/Mm_Smmu.*` | 已实现 |
-| H | MPU/PMP | `pkg/drivers/mpu`、`pkg/drivers/pmp` | 已实现（区域表/使能/应用切换；目标区域配置需集成） |
-| H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现（全场景上下文 + 百分比峰值查询） |
+| H | OS-Application/ACL/保护钩子 | `ee_oo_protection.*`、`ee_std_mp.c` | 已实现（AppDB/AppCB 状态机、资源清理、ACL 位图、统一入口与策略） |
+| H | 服务保护/Trusted Function | `ee_oo_protection.*` | 已实现（CheckObject* 服务 API、应用标识、终止/AllowAccess、可信函数上下文/优先级/跨核/嵌套） |
+| H | 外设保护 | `ee_oo_protection.*` | 已实现（Read/Write/ModifyPeripheral8/16/32、范围与 ACL 校验、内核上下文直通） |
+| H | MMU | `pkg/drivers/mmu/Mm_Mmu.*` | 已实现（1GB/2MB/4KB 自动粒度、块拆分、属性更新/解除、TLB、Query 与封装） |
+| H | SMMU | `pkg/drivers/smmu/Mm_Smmu.*` | 已实现（StreamID→STE→CD→页表、原子配置写入、无效化、属性查询/解除） |
+| H | MPU/PMP | `pkg/drivers/mpu`、`pmp`、`ee_std_mp.c` | 已实现（区域表/应用区域切换、PMSAv7 属性编码、PMP NAPOT/pmpcfg 与 HAL） |
+| H | 栈监控 | `pkg/std/kernel/ee_std_stack_monitoring.*` | 已实现（哨兵+边界、轻量任务切换检查、全任务/ISR/异常/系统栈扫描、峰值字节/百分比与任务峰值更新） |
 | I | StartOS/ShutdownOS | `ee_os_start_and_down_kernel.*`、`ee_oo_api_osek.c` | 已实现（五态/三屏障/模式/自动启动/关机/Idle/钩子） |
 | J | 时序保护 TP | `pkg/kernel/oo/ee_oo_tp.*` | 已实现（任务执行/到达/锁定预算、ISR 预算、执行/锁定/到达峰值、临界区/资源/自旋锁埋点） |
 | J | ARTI/ORTI | `pkg/kernel/oo/ee_oo_trace.*` | 已实现（256 槽事件环、溢出覆盖、任务/ISR/资源/错误埋点、ORTI 查询） |
@@ -163,5 +164,6 @@
 | 标定与监控栈验收 | 会话安全/资源互斥/标定页/传输切换、DAQ 周期与事件/时间戳、PGM A/B 双区/CRC32、Scm 指标/告警/持久化/XCP 映射 | 已验证（`test_cal_stack.c` 4 项全通过） |
 | OS 启动与关机验收 | I1 五态与数据初始化/I2 三屏障自动启动钩子/I3 分级关机与多核关机/I4 ControlIdle 模式解析 | 已验证（`test_os_startup.c` 8 项全通过；多核专项自测通过） |
 | OS 扩展与 DFX 验收 | TP/ARTI/ORTI/DFX/栈监控/钩子 J1–J4 | 已验证（`test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项） |
+| OS 内存保护验收 | H1–H5 应用/ACL/可信函数/MMU/SMMU/MPU/PMP/外设/栈监控 | 已验证（`test_os_memory_protection.c` 9 项；主机 122 项全通过） |
 | BSW 服务层验收 | K1 EcuM 状态/时序、K2 BswM 仲裁、K3 StbM/Tm/IoHwAb、K4 WdgM/Common/Dfs/Det | 已验证（`test_bsw_services.c` 9 项全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |

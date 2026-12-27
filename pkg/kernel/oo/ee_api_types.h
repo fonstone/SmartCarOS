@@ -306,7 +306,10 @@ typedef enum OsEE_status_type_tag {
   E_OS_SYS_INTERNAL_DEADLOCK,                       /* (E_OS_SYS_INIT + 4U) */
   E_OS_SYS_RPC_REQUEST_PENDING,                     /* (E_OS_SYS_INIT + 5U) */
   E_OS_SYS_CORE_STARTUP,                            /* (E_OS_SYS_INIT + 6U) */
-  E_OS_RESTART                                      /* system restart request */
+  E_OS_RESTART,                                     /* system restart request */
+  /* Memory protection extensions (appended to keep legacy values stable). */
+  E_OS_PROTECTION_PERIPHERAL,                       /* peripheral range/ACL violation */
+  E_OS_PROTECTION_EXECUTE                          /* execute permission violation */
 } OsEE_status_type;
 
 typedef OsEE_status_type                            StatusType;
@@ -316,6 +319,14 @@ typedef OsEE_status_type                            StatusType;
 #ifndef E_OS_INIT_FAILED
 #define E_OS_INIT_FAILED                            E_OS_SYS_INIT
 #endif /* !E_OS_INIT_FAILED */
+
+#ifndef E_NOT_OK
+#define E_NOT_OK                                    ((Std_ReturnType)1U)
+#endif /* !E_NOT_OK */
+
+#ifndef E_OS_TP_EXECUTION
+#define E_OS_TP_EXECUTION                           E_OS_PROTECTION_TIME
+#endif /* !E_OS_TP_EXECUTION */
 
 /* TODO: A union is needed to hold the generic opaque function parameter,
  *       moreover in addition to the deviation for the union, probably MISRA

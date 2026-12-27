@@ -7,6 +7,16 @@
 
 #if (defined(OSEE_HAS_SCHEDULE_TABLES))
 
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK)) || \
+    (defined(OSEE_HAS_OS_APPLICATIONS)) || \
+    (defined(OSEE_HAS_TRUSTED_FUNCTION)) || \
+    (defined(OSEE_HAS_PERIPHERAL_PROTECTION))
+#include "ee_oo_protection.h"
+#define OSEE_ST_HAS_APP_OWNER 1
+#endif
+
 #ifndef OSEE_SCHEDULE_TABLE_NUMBER
 #define OSEE_SCHEDULE_TABLE_NUMBER  2U
 #endif
@@ -68,6 +78,10 @@ static void osEE_st_start(ScheduleTableType tableId, TickType startValue,
     osEE_st_cb[tableId].pointIndex = firstPoint;
     osEE_st_cb[tableId].nextTable = INVALID_SCHEDULE_TABLE;
     osEE_st_cb[tableId].async = OSEE_FALSE;
+#if (defined(OSEE_ST_HAS_APP_OWNER))
+    osEE_acl_register_schedule_owner(osEE_get_current_application_id(),
+                                     tableId);
+#endif
 }
 
 void osEE_schedule_table_init(void)

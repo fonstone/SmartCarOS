@@ -75,9 +75,9 @@ OsEE_bool osEE_cortex_m_mpu_v7_set_region(uint8_t region, uintptr_t base,
         rasr |= (1UL << 24U); /* AP=privileged only */
     }
     if ((attr & 0x04UL) != 0U) {
-        rasr |= (1UL << 17U) | (1UL << 18U); /* normal memory WB */
+        rasr |= (7UL << 16U); /* TEX=0,S=1,C=1,B=1 normal WB */
     } else {
-        rasr |= (1UL << 16U); /* device memory */
+        rasr |= (1UL << 16U); /* B=1,C=0,TEX=0 device memory */
     }
     OSEE_CORTEX_M_REG32(OSEE_MPU_V7_RNR) = (uint32_t)region;
     OSEE_CORTEX_M_REG32(OSEE_MPU_V7_RBAR) = (uint32_t)base;

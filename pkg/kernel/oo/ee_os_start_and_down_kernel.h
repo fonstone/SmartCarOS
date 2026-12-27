@@ -78,12 +78,12 @@ FUNC(void, OS_CODE) osEE_terminate_all_tasks(void);
 FUNC(void, OS_CODE) osEE_release_all_resources(void);
 FUNC(void, OS_CODE) osEE_release_all_spinlocks(void);
 FUNC(void, OS_CODE) osEE_ioc_init_core(void);
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#if defined(OSEE_HAS_PROTECTION_API)
 FUNC(void, OS_CODE) osEE_app_shutdown_all
 (
   VAR(StatusType, AUTOMATIC) Error
 );
-#endif /* OSEE_HAS_MEMORY_PROTECTION || OSEE_HAS_SERVICE_PROTECTION */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 /* Idle task, ControlIdle and HAL low-power/shutdown hooks. */
 FUNC(void, OS_CODE) osEE_idle_task_func(void);

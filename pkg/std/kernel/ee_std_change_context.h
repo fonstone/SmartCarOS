@@ -64,6 +64,16 @@
 #include "ee_scheduler_types.h"
 #include "ee_kernel_types.h"
 
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION))
+FUNC(void, OS_CODE)
+  osEE_hal_mp_setup_ranges
+(
+  P2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA) p_cdb,
+  P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA) p_tdb
+);
+#endif /* memory/service protection */
+
 /*******************************************************************************
                         Standard HAL For Initialization
  ******************************************************************************/

@@ -7,7 +7,13 @@
 #include "ee_cortex_m_mp_internal.h"
 #include "ee_std_stack_monitoring.h"
 
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK)) || \
+    (defined(OSEE_HAS_OS_APPLICATIONS)) || \
+    (defined(OSEE_HAS_TRUSTED_FUNCTION)) || \
+    (defined(OSEE_HAS_PERIPHERAL_PROTECTION))
+#define OSEE_CORTEX_M_HAS_PROTECTION 1
 #include "ee_oo_protection.h"
 #endif
 
@@ -122,9 +128,7 @@ void osEE_C_init(void)
     osEE_clear_bss_and_load_data();
     osEE_kernel_data_init();
 
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
-    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
-    (defined(OSEE_HAS_PROTECTION_HOOK))
+#if (defined(OSEE_CORTEX_M_HAS_PROTECTION))
     osEE_protection_init();
 #endif
 #if (defined(OSEE_HAS_STACK_MONITORING))

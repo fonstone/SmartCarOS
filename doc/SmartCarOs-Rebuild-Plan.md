@@ -51,7 +51,7 @@
 | E | Resource/Event/Spinlock/IOC | Resource/Event 已有；Spinlock/IOC 新增 |
 | F | Counter/Alarm/Schedule Table | Counter/Alarm 已有；Schedule Table 新增 |
 | G | 多核 | 多核调度 + StartCore/StartNonAutosarCore/ShutdownAllCores + 跨核 RPC/IPC |
-| H | 内存保护与安全 | `ee_oo_protection.*`（含服务保护 API/可信函数表）、`drivers/mmu`、`drivers/smmu`、`drivers/mpu`、`drivers/pmp`、栈监控 |
+| H | 内存保护与安全 | 已完成（OS-Application 模型/ACL/服务保护/可信函数/外设保护/保护钩子，`drivers/{mmu,smmu,mpu,pmp}` 完整映射与区域切换，轻量/全量栈监控） |
 | I | 启动与关机 | 已完成（五态状态机、KDB/CCB/Idle 初始化、三启动屏障/关机屏障、应用模式解析、自动启动、分级关机/ShutdownAllCores、ControlIdle、钩子体系） |
 | J | 扩展与 DFX | 已完成（TP 预算/峰值、ARTI 256 槽/ORTI、DFX 快照/转储、全场景栈监控、统一钩子、Scm 通道闭环） |
 | K | BSW 服务层 | 已完成（EcuM 8 态/分阶段初始化/休眠唤醒、BswM 规则引擎、StbM/Tm、IoHwAb、WdgM 三类监督、Common、Dfs 文件层、Det 增强） |
@@ -87,6 +87,7 @@
 | 附录 A 实现与验证 | `doc/SmartCarOs-Appendix-A.md`；std/oo 新文件单核+多核配置桩语法检查 0 失败 |
 | OS 启动与关机验收 | `test_os_startup.c` 8 项用例覆盖 I1–I4：五态/初始化、三屏障/自动启动/启动钩子、分级关机/多核关机信号、ControlIdle 与应用模式解析 |
 | OS 扩展与 DFX 验收 | `test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项覆盖 J1–J4：TP/ARTI/ORTI/DFX/栈监控/保护钩子与 Scm 通道 |
+| OS 内存保护验收 | `test_os_memory_protection.c` 9 项覆盖 H1–H5：应用/ACL 隔离与服务保护、可信函数、MMU/SMMU/MPU/PMP、外设保护、栈监控与任务切换 |
 | BSW 服务层验收 | `test_bsw_services.c` 9 项覆盖 K1–K4：EcuM 状态/唤醒、BswM 规则仲裁、StbM/Tm/IoHwAb、WdgM、Common/Dfs/Det |
 | 多核 OS 专项自测 | 三核配置下验证屏障位图/退出清位/屏障复用、主从模式冲突、关机屏障与 ShutdownAllCores 主/从核路径 |
 

@@ -15,12 +15,17 @@
 ## 仅在启用内存保护时拉取。
 
 ifeq ($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
-
 OS_EE_PULL_MK_FILES += $(ERIKA_FILES)/pkg/drivers/ee_drivers_cfg.mk
-
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/mmu/Mm_Mmu.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/mmu/Mm_Mmu.c
 OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/smmu/Mm_Smmu.h
 OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/smmu/Mm_Smmu.c
-
+else ifeq ($(call iseeopt, OSEE_HAS_MMU), yes)
+OS_EE_PULL_MK_FILES += $(ERIKA_FILES)/pkg/drivers/ee_drivers_cfg.mk
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/mmu/Mm_Mmu.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/mmu/Mm_Mmu.c
+else ifeq ($(call iseeopt, OSEE_HAS_SMMU), yes)
+OS_EE_PULL_MK_FILES += $(ERIKA_FILES)/pkg/drivers/ee_drivers_cfg.mk
+OS_EE_PULL_INC_FILES += $(ERIKA_FILES)/pkg/drivers/smmu/Mm_Smmu.h
+OS_EE_PULL_SRC_FILES += $(ERIKA_FILES)/pkg/drivers/smmu/Mm_Smmu.c
 endif # OSEE_HAS_MEMORY_PROTECTION

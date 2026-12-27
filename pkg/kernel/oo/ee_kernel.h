@@ -68,7 +68,10 @@
 
 #if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
     (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
-    (defined(OSEE_HAS_PROTECTION_HOOK))
+    (defined(OSEE_HAS_PROTECTION_HOOK)) || \
+    (defined(OSEE_HAS_OS_APPLICATIONS)) || \
+    (defined(OSEE_HAS_TRUSTED_FUNCTION)) || \
+    (defined(OSEE_HAS_PERIPHERAL_PROTECTION))
 #include "ee_oo_protection.h"
 #endif /* protection APIs */
 

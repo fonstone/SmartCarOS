@@ -86,6 +86,14 @@ ifeq	($(call iseeopt, OSEE_HAS_MEMORY_PROTECTION), yes)
 EE_SRCS += ee_oo_protection.c
 else ifeq	($(call iseeopt, OSEE_HAS_SERVICE_PROTECTION), yes)
 EE_SRCS += ee_oo_protection.c
+else ifeq	($(call iseeopt, OSEE_HAS_OS_APPLICATIONS), yes)
+EE_SRCS += ee_oo_protection.c
+else ifeq	($(call iseeopt, OSEE_HAS_TRUSTED_FUNCTION), yes)
+EE_SRCS += ee_oo_protection.c
+else ifeq	($(call iseeopt, OSEE_HAS_PERIPHERAL_PROTECTION), yes)
+EE_SRCS += ee_oo_protection.c
+else ifeq	($(call iseeopt, OSEE_HAS_PROTECTION_HOOK), yes)
+EE_SRCS += ee_oo_protection.c
 endif
 
 ifeq	($(call iseeopt, OSEE_HAS_SCHEDULE_TABLES), yes)

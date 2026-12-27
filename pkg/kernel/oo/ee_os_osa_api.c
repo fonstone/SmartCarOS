@@ -6,7 +6,7 @@
 #include "ee_os_osa_api.h"
 #include "ee_os_osa_kernel.h"
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(ApplicationType, OS_CODE) OSEE_WRAP(OsaGetApplicationID)
 (
@@ -41,6 +41,7 @@ FUNC(StatusType, OS_CODE) OSEE_WRAP(OsaAllowAccess)
   return osEE_oo_OsaAllowAccess();
 }
 
+#if defined(OSEE_HAS_TRUSTED_FUNCTION)
 FUNC(StatusType, OS_CODE) OSEE_WRAP(OsaCallTrustedFunction)
 (
   VAR(TrustedFunctionIndexType, AUTOMATIC) FunctionIndex,
@@ -49,5 +50,6 @@ FUNC(StatusType, OS_CODE) OSEE_WRAP(OsaCallTrustedFunction)
 {
   return osEE_oo_OsaCallTrustedFunction(FunctionIndex, FunctionParams);
 }
+#endif /* OSEE_HAS_TRUSTED_FUNCTION */
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */

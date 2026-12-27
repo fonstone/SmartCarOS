@@ -30,6 +30,7 @@ typedef struct Mm_PmpRegionType_tag {
 int32_t Mm_PmpInit(void);
 int32_t Mm_PmpSetRegion(uint8_t index, uintptr_t base, uint32_t size,
                         uint32_t attributes);
+int32_t Mm_PmpClearRegion(uint8_t index);
 int32_t Mm_PmpEnable(void);
 int32_t Mm_PmpDisable(void);
 int Mm_PmpIsEnabled(void);
@@ -39,6 +40,7 @@ const Mm_PmpRegionType *Mm_PmpGetRegion(uint8_t index);
 /* 目标板 HAL（弱符号）。 */
 int32_t Mm_PmpHalProgram(uint8_t index, uintptr_t base, uint32_t size,
                          uint32_t attributes);
+int32_t Mm_PmpHalClearRegion(uint8_t index);
 int32_t Mm_PmpHalEnable(void);
 int32_t Mm_PmpHalDisable(void);
 int32_t Mm_PmpHalGetAppRegion(uint8_t appId, uint8_t index, uintptr_t *base,

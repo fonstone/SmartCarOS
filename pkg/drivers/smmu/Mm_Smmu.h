@@ -21,7 +21,7 @@ extern "C" {
 /** @brief 4KB 页。 */
 #define MM_SMMU_PAGE_SIZE       ((uint64_t)0x1000ULL)
 
-/** @brief 属性：只读 / 读写 / 可执行。 */
+/** @brief 属性：只读 / 读写 / 可执行 / 设备。 */
 #define MM_SMMU_ATTR_RO         ((uint32_t)0x1U)
 #define MM_SMMU_ATTR_RW         ((uint32_t)0x2U)
 #define MM_SMMU_ATTR_XN         ((uint32_t)0x4U)
@@ -48,6 +48,12 @@ int32_t Mm_SmmuMap(uint32_t streamId, uint64_t iova, uint64_t pa,
 int32_t Mm_SmmuUnmap(uint32_t streamId, uint64_t iova, uint64_t size);
 
 /**
+ * @brief  查询映射。
+ */
+int32_t Mm_SmmuQuery(uint32_t streamId, uint64_t iova, uint64_t *p_pa,
+                     uint32_t *p_attributes);
+
+/**
  * @brief  使能 SMMU。
  */
 int32_t Mm_SmmuEnable(void);
@@ -66,6 +72,11 @@ int Mm_SmmuIsEnabled(void);
  * @brief  取指定 StreamID 的 STE 地址（调试用）。
  */
 volatile uint64_t *Mm_SmmuGetSte(uint32_t streamId);
+
+/**
+ * @brief  取指定 StreamID 的 CD 地址（调试用）。
+ */
+volatile uint64_t *Mm_SmmuGetCd(uint32_t streamId);
 
 #ifdef __cplusplus
 }

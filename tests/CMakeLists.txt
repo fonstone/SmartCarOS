@@ -26,8 +26,13 @@ set(SMARTCAROS_OS_HOST_SOURCES
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_trace.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_change_context.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_activation_cb.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_mp.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_stack_monitoring.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_dfx.c"
+    "${CMAKE_SOURCE_DIR}/pkg/drivers/mmu/Mm_Mmu.c"
+    "${CMAKE_SOURCE_DIR}/pkg/drivers/smmu/Mm_Smmu.c"
+    "${CMAKE_SOURCE_DIR}/pkg/drivers/mpu/Mm_Mpu.c"
+    "${CMAKE_SOURCE_DIR}/pkg/drivers/pmp/Mm_Pmp.c"
 )
 
 add_executable(smartcaros_host_tests
@@ -41,6 +46,10 @@ target_include_directories(smartcaros_host_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/LIB/MemMap
     ${CMAKE_SOURCE_DIR}/pkg/kernel/oo
     ${CMAKE_SOURCE_DIR}/pkg/std/kernel
+    ${CMAKE_SOURCE_DIR}/pkg/drivers/mmu
+    ${CMAKE_SOURCE_DIR}/pkg/drivers/smmu
+    ${CMAKE_SOURCE_DIR}/pkg/drivers/mpu
+    ${CMAKE_SOURCE_DIR}/pkg/drivers/pmp
     ${CMAKE_SOURCE_DIR}/pkg/common/cfg
     ${CMAKE_SOURCE_DIR}/pkg/common/compilers
     ${CMAKE_SOURCE_DIR}/pkg/common/utils

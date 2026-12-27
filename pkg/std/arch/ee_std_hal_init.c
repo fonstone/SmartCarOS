@@ -79,6 +79,10 @@
 #include "ee_std_dfx.h"
 #endif
 
+#if (defined(OSEE_HAS_PROTECTION_API))
+#include "ee_oo_protection.h"
+#endif
+
 #if (defined(OSEE_API_DYNAMIC))
 
 VAR(OsEE_KCB, OS_VAR_CLEARED) KCB;
@@ -253,6 +257,10 @@ FUNC(void, OS_CODE_INIT)
 
 #if (defined(OSEE_HAS_DFX))
   osEE_dfx_init();
+#endif
+
+#if (defined(OSEE_HAS_PROTECTION_API))
+  osEE_protection_init();
 #endif
 }
 

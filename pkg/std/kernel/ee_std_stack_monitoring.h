@@ -63,9 +63,23 @@ MemSize osEE_stack_get_usage(const OsEE_stack *p_tos,
 /** @brief Usage percentage per specification signature. */
 uint8_t osEE_stack_calc_usage(const uint8_t *pStackBase, uint32_t stackSize);
 
-/** @brief Update a peak counter from current usage. */
-void osEE_stack_update_peak(MemSize *p_peak, const OsEE_stack *p_tos,
-                            const OsEE_stack *p_bos, const OsEE_stack *sp);
+/** @brief Update a peak counter from current usage (4-argument form). */
+void osEE_stack_update_peak_ptr(MemSize *p_peak, const OsEE_stack *p_tos,
+                                const OsEE_stack *p_bos,
+                                const OsEE_stack *sp);
+
+/** @brief Update a task's stack peak from its current saved stack pointer. */
+void osEE_stack_update_peak_task(TaskType task_id);
+
+/* Compatibility dispatch: supports both the historical 4-argument call and
+ * the specification 1-argument task-id form. */
+#define OSEE_STACK_PEAK_SELECT(_1, _2, _3, _4, NAME, ...) NAME
+#define osEE_stack_update_peak(...) \
+    OSEE_STACK_PEAK_SELECT(__VA_ARGS__, \
+        osEE_stack_update_peak_ptr, \
+        osEE_stack_update_peak_invalid3, \
+        osEE_stack_update_peak_invalid2, \
+        osEE_stack_update_peak_task)(__VA_ARGS__)
 
 /** @brief HAL stack overflow hook. */
 OsEE_bool osEE_hal_stack_check_overflow(const OsEE_stack *p_tos,
@@ -79,6 +93,13 @@ MemSize osEE_hal_get_stack_usage(const OsEE_stack *p_tos,
 
 /** @brief Check the current task stack and update its peak. */
 void osEE_stack_monitoring(OsEE_CCB *p_ccb);
+
+/** @brief Lightweight task-switch stack check (bounds + sentinels + peak). */
+void osEE_stack_monitoring_light(OsEE_CCB *p_ccb);
+
+/** @brief Full scan over all task/ISR/system/exception stack contexts. */
+void osEE_stack_monitoring_all(void);
+void osEE_stack_full_scan(void);
 
 /** @brief Accessors used by DFX and monitoring tools. */
 MemSize osEE_stack_get_peak(const OsEE_SCB *p_scb);

@@ -23,7 +23,7 @@
 /* Compatibility aliases for the specification error names. */
 #ifndef E_OS_TP_EXECUTION
 #define E_OS_TP_EXECUTION       E_OS_PROTECTION_TIME
-#endif
+#endif /* handled in ee_api_types.h when included first */
 #ifndef E_OS_TP_ARRIVAL
 #define E_OS_TP_ARRIVAL         E_OS_PROTECTION_ARRIVAL
 #endif

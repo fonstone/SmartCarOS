@@ -16,7 +16,7 @@
 #define OSEE_WRAP(api) osEE_##api##_implement
 #endif
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(StatusType, OS_CODE) OSEE_WRAP(AccessAndOwnerCheckObjectAccess)
 (
@@ -57,6 +57,6 @@ FUNC(ApplicationType, OS_CODE) OSEE_WRAP(AccessAndOwnerGetCurrentApplicationID)
   void
 );
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #endif /* OSEE_OS_ACCESS_AND_OWNER_API_H */

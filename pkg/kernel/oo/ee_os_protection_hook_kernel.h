@@ -8,7 +8,7 @@
 
 #include "ee_os_protection_hook_types_kernel.h"
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(void, OS_CODE) osEE_oo_ProtectionHookInit
 (
@@ -20,6 +20,6 @@ FUNC(StatusType, OS_CODE) osEE_oo_ProtectionHookReport
   VAR(StatusType, AUTOMATIC) error
 );
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #endif /* OSEE_OS_PROTECTION_HOOK_KERNEL_H */

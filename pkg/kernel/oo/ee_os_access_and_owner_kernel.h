@@ -8,7 +8,7 @@
 
 #include "ee_os_access_and_owner_types_kernel.h"
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(StatusType, OS_CODE) osEE_oo_AccessAndOwnerCheckObjectAccess
 (
@@ -49,6 +49,6 @@ FUNC(ApplicationType, OS_CODE) osEE_oo_AccessAndOwnerGetCurrentApplicationID
   void
 );
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #endif /* OSEE_OS_ACCESS_AND_OWNER_KERNEL_H */

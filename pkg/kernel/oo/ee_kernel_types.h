@@ -250,6 +250,10 @@ typedef struct OsEE_TDB_tag {
 #if (!defined(OSEE_SINGLECORE))
   VAR(CoreIdType, TYPEDEF)                orig_core_id;
 #endif /* !OSEE_SINGLECORE */
+#if (defined(OSEE_HAS_OS_APPLICATIONS))
+  /* Owning OS-Application index (0 is the default/trusted application). */
+  VAR(uint8_t, TYPEDEF)                   app_id;
+#endif /* OSEE_HAS_OS_APPLICATIONS */
 } OSEE_CONST OsEE_TDB;
 
 typedef struct OsEE_TW_tag {
@@ -281,6 +285,10 @@ typedef struct OsEE_CounterCB_tag {
   VAR(uint32_t, TYPEDEF)      cnt_per_tick;
 } OsEE_CounterCB;
 
+#if (defined(OSEE_HAS_OS_APPLICATIONS))
+#define OSEE_UNASSIGNED_APP_ID      ((uint8_t)0xFFU)
+#endif /* OSEE_HAS_OS_APPLICATIONS */
+
 #if (defined(OSEE_HAS_COUNTER_HARD))
 typedef struct OsEE_CounterHardDB {
   VAR(OsEE_CounterDB, TYPEDEF)  super;
@@ -299,6 +307,9 @@ typedef struct OsEE_CounterDB_tag {
 #endif /* OSEE_SINGLECORE */
   /* Nanosecond resolution of one counter tick (Cortex-M timer support). */
   VAR(uint32_t, TYPEDEF)                            nanosecond_per_tick;
+#if (defined(OSEE_HAS_OS_APPLICATIONS))
+  VAR(uint8_t, TYPEDEF)                             owner_app_id;
+#endif /* OSEE_HAS_OS_APPLICATIONS */
 } OSEE_CONST OsEE_CounterDB;
 
 typedef enum {
@@ -353,6 +364,9 @@ typedef struct OsEE_TriggerDB_tag {
 #elif (defined(OSEE_HAS_SCHEDULE_TABLES))
   /* TODO */
 #endif /* OSEE_COUNTER_TRIGGER_TYPES */
+#if (defined(OSEE_HAS_OS_APPLICATIONS))
+  VAR(uint8_t, TYPEDEF)                         owner_app_id;
+#endif /* OSEE_HAS_OS_APPLICATIONS */
 } OSEE_CONST OsEE_TriggerDB;
 
 #if (defined(OSEE_HAS_AUTOSTART_TRIGGER))

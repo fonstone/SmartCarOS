@@ -21,9 +21,9 @@
 #if (defined(OSEE_HAS_SPINLOCKS))
 #include "ee_oo_spinlock.h"
 #endif /* OSEE_HAS_SPINLOCKS */
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#if defined(OSEE_HAS_PROTECTION_API)
 #include "ee_oo_protection.h"
-#endif /* OSEE_HAS_MEMORY_PROTECTION || OSEE_HAS_SERVICE_PROTECTION */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #if defined(__GNUC__)
 #define OSEE_START_WEAK __attribute__((weak))
@@ -432,6 +432,9 @@ void osEE_kernel_data_init(void)
         }
     }
     osEE_idle_task_init();
+#if defined(OSEE_HAS_PROTECTION_API)
+    osEE_protection_init();
+#endif /* OSEE_HAS_PROTECTION_API */
 }
 
 /*==============================================================================
@@ -750,6 +753,9 @@ FUNC(StatusType, OS_CODE) osEE_StartOS
             if ((p_kdb->initError == OSEE_FALSE) &&
                 (p_kdb->activeAppMode != INVALID_APPMODE)) {
                 osEE_call_startup_hook(p_ccb);
+#if defined(OSEE_HAS_PROTECTION_API)
+                osEE_app_startup_all();
+#endif /* OSEE_HAS_PROTECTION_API */
                 if ((p_kdb->osState != OS_STATE_SHUTDOWN) &&
                     (p_ccb->coreState != OS_STATE_SHUTDOWN) &&
                     (p_kdb->initError == OSEE_FALSE)) {
@@ -1036,11 +1042,11 @@ FUNC(void, OS_CODE) osEE_shutdown_os_extra
     osEE_release_all_resources();
     osEE_release_all_spinlocks();
     /* 5. OS-Application shutdown hooks. */
-#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION))
+#if defined(OSEE_HAS_PROTECTION_API)
     osEE_app_shutdown_all(Error);
 #else
     (void)Error;
-#endif /* OSEE_HAS_MEMORY_PROTECTION || OSEE_HAS_SERVICE_PROTECTION */
+#endif /* OSEE_HAS_PROTECTION_API */
     /* 6. Mark this core as shut down. */
 #if (!defined(OSEE_SINGLECORE))
     if (p_kdb != NULL) {

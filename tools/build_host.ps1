@@ -27,6 +27,8 @@ $include = @("-I", "LIB/libc", "-I", "LIB/bmc", "-I", "LIB/MemMap",
              "-I", "BSW/Common/api",
              "-I", "tests/host/os_arch", "-I", "tests/host",
              "-I", "pkg/kernel/oo", "-I", "pkg/std/kernel",
+             "-I", "pkg/drivers/mmu", "-I", "pkg/drivers/smmu",
+             "-I", "pkg/drivers/mpu", "-I", "pkg/drivers/pmp",
              "-I", "pkg/common/cfg", "-I", "pkg/common/compilers",
              "-I", "pkg/common/utils")
 foreach ($dir in $apiDirs) {
@@ -55,8 +57,13 @@ $osSources = @(
     "pkg/kernel/oo/ee_oo_trace.c",
     "pkg/std/kernel/ee_std_change_context.c",
     "pkg/std/kernel/ee_std_activation_cb.c",
+    "pkg/std/kernel/ee_std_mp.c",
     "pkg/std/kernel/ee_std_stack_monitoring.c",
-    "pkg/std/kernel/ee_std_dfx.c"
+    "pkg/std/kernel/ee_std_dfx.c",
+    "pkg/drivers/mmu/Mm_Mmu.c",
+    "pkg/drivers/smmu/Mm_Smmu.c",
+    "pkg/drivers/mpu/Mm_Mpu.c",
+    "pkg/drivers/pmp/Mm_Pmp.c"
 )
 foreach ($f in $osSources) {
     $sources += (Resolve-Path $f).Path

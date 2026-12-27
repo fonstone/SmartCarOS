@@ -17,4 +17,17 @@ EE_SRCS += Mm_Mmu.c
 EE_SRCS += Mm_Smmu.c
 EE_SRCS += Mm_Mpu.c
 EE_SRCS += Mm_Pmp.c
+else
+ifeq ($(call iseeopt, OSEE_HAS_MMU), yes)
+EE_SRCS += Mm_Mmu.c
+endif
+ifeq ($(call iseeopt, OSEE_HAS_SMMU), yes)
+EE_SRCS += Mm_Smmu.c
+endif
+ifeq ($(call iseeopt, OSEE_HAS_MPU), yes)
+EE_SRCS += Mm_Mpu.c
+endif
+ifeq ($(call iseeopt, OSEE_HAS_PMP), yes)
+EE_SRCS += Mm_Pmp.c
+endif
 endif # OSEE_HAS_MEMORY_PROTECTION

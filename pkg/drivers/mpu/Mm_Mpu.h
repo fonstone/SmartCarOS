@@ -42,6 +42,9 @@ int32_t Mm_MpuInit(void);
 int32_t Mm_MpuSetRegion(uint8_t index, uintptr_t base, uint32_t size,
                         uint32_t attributes);
 
+/** @brief 关闭并清空一个区域。 */
+int32_t Mm_MpuClearRegion(uint8_t index);
+
 /** @brief 使能/关闭 MPU。 */
 int32_t Mm_MpuEnable(void);
 int32_t Mm_MpuDisable(void);
@@ -56,6 +59,7 @@ const Mm_MpuRegionType *Mm_MpuGetRegion(uint8_t index);
 /* 目标板 HAL（弱符号）。 */
 int32_t Mm_MpuHalProgram(uint8_t index, uintptr_t base, uint32_t size,
                          uint32_t attributes);
+int32_t Mm_MpuHalClearRegion(uint8_t index);
 int32_t Mm_MpuHalEnable(void);
 int32_t Mm_MpuHalDisable(void);
 int32_t Mm_MpuHalGetAppRegion(uint8_t appId, uint8_t index, uintptr_t *base,

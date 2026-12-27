@@ -100,6 +100,13 @@ LOCAL_INLINE FUNC(OsEE_reg, OS_CODE) osEE_begin_primitive(void)
 - 多核启动/关机与 RPC：`ee_oo_multicore.*`、`ee_oo_rpc.*`；
 - IOC：`ee_oo_ioc.*`（`OSEE_HAS_IOC`）；
 - 访问与所有者检查、保护钩子、OS-Application：`ee_oo_protection.*`。
+  其中 `OsEE_AppDB/OsEE_AppCB` 实现应用状态机与终止/重启清理，ACL 对象表提供
+  `CheckObjectAccess/CheckObjectOwnership/CheckTaskMemoryAccess/CheckISRMemoryAccess`，
+  可信函数支持上下文切换、优先级上限、嵌套计数与跨核拒绝，外设通道提供
+  `Read/Write/ModifyPeripheral8/16/32`；`ee_std_mp.c` 在任务切换时更新应用上下文并
+  配置 MPU/PMP 区域，栈监控补充轻量/全量扫描。
+- 内存保护验收：`tests/host/test_os_memory_protection.c` 覆盖 H1–H5（应用/ACL、
+  可信函数、MMU/SMMU/MPU/PMP、外设保护、栈监控）。
 
 ## A.2 kernel/std —— 可移植内核支撑层
 

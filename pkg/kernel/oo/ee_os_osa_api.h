@@ -16,7 +16,7 @@
 #define OSEE_WRAP(api) osEE_##api##_implement
 #endif
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(ApplicationType, OS_CODE) OSEE_WRAP(OsaGetApplicationID)
 (
@@ -39,12 +39,14 @@ FUNC(StatusType, OS_CODE) OSEE_WRAP(OsaAllowAccess)
   void
 );
 
+#if defined(OSEE_HAS_TRUSTED_FUNCTION)
 FUNC(StatusType, OS_CODE) OSEE_WRAP(OsaCallTrustedFunction)
 (
   VAR(TrustedFunctionIndexType, AUTOMATIC) FunctionIndex,
   VAR(TrustedFunctionParameterRefType, AUTOMATIC) FunctionParams
 );
+#endif /* OSEE_HAS_TRUSTED_FUNCTION */
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #endif /* OSEE_OS_OSA_API_H */

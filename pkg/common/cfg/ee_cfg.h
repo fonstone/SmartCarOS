@@ -54,3 +54,25 @@
 #else	/* OS_EE_BUILD */
 #include "ee_applcfg.h"
 #endif	/* OS_EE_BUILD */
+
+/* Memory/service protection requires the OS-Application model.  Keep this
+ * derivation here so every kernel configuration collector sees the same
+ * feature gates. */
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_OS_APPLICATIONS))
+#ifndef OSEE_HAS_OS_APPLICATIONS
+#define OSEE_HAS_OS_APPLICATIONS
+#endif
+#endif
+
+#if (defined(OSEE_HAS_MEMORY_PROTECTION)) || \
+    (defined(OSEE_HAS_SERVICE_PROTECTION)) || \
+    (defined(OSEE_HAS_PROTECTION_HOOK)) || \
+    (defined(OSEE_HAS_OS_APPLICATIONS)) || \
+    (defined(OSEE_HAS_TRUSTED_FUNCTION)) || \
+    (defined(OSEE_HAS_PERIPHERAL_PROTECTION))
+#ifndef OSEE_HAS_PROTECTION_API
+#define OSEE_HAS_PROTECTION_API
+#endif
+#endif

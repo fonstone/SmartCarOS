@@ -8,7 +8,7 @@
 
 #include "ee_os_osa_types_kernel.h"
 
-#if ((defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)))
+#if defined(OSEE_HAS_PROTECTION_API)
 
 FUNC(ApplicationType, OS_CODE) osEE_oo_OsaGetApplicationID
 (
@@ -31,12 +31,14 @@ FUNC(StatusType, OS_CODE) osEE_oo_OsaAllowAccess
   void
 );
 
+#if defined(OSEE_HAS_TRUSTED_FUNCTION)
 FUNC(StatusType, OS_CODE) osEE_oo_OsaCallTrustedFunction
 (
   VAR(TrustedFunctionIndexType, AUTOMATIC) FunctionIndex,
   VAR(TrustedFunctionParameterRefType, AUTOMATIC) FunctionParams
 );
+#endif /* OSEE_HAS_TRUSTED_FUNCTION */
 
-#endif /* (defined(OSEE_HAS_MEMORY_PROTECTION)) || (defined(OSEE_HAS_SERVICE_PROTECTION)) */
+#endif /* OSEE_HAS_PROTECTION_API */
 
 #endif /* OSEE_OS_OSA_KERNEL_H */

@@ -90,8 +90,9 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
 | 编码规范扫描 | `tools/check_standard.ps1`：444 文件，0 违规 |
 | Cortex-M 语法 | `tools/check_cortex_m_syntax.ps1`：119 文件，0 失败 |
 | 命名清理 | 全仓无历史监控命名 |
-| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 113 项全通过（含 ASan/UBSan） |
+| 运行时测试 | WSL Ubuntu gcc：`smartcaros_tests` 122 项全通过（含 ASan/UBSan） |
 | OS 扩展与 DFX | TP/ARTI/DFX/栈监控/保护钩子与 Scm 通道；`test_os_extensions.c` 13 项 + `test_bsw_dfx.c` 1 项通过 |
+| OS 内存保护与安全 | App/ACL/可信函数/外设/栈监控/MMU/SMMU/MPU/PMP；`test_os_memory_protection.c` 9 项 H1–H5 通过 |
 | BSW 服务层补全 | EcuM 8 态/分阶段/休眠唤醒、BswM 规则引擎、StbM/Tm/IoHwAb、WdgM 三类监督、Common/Dfs/Det；`test_bsw_services.c` 9 项通过 |
 | OS 启动与关机 | 五态状态机、KDB/CCB/Idle 数据初始化、多核三屏障、应用模式解析、StartOS 自动启动、分级关机/ControlIdle（`test_os_startup.c` 8 项通过） |
 | 通信栈补全 | PduR/Com/ComM/IpduM/ComXf/Eth 栈/TcpIp/SoAd/SomeIp/SomeIpNm/DoIP/DDS/CanTp |
