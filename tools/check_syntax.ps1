@@ -71,6 +71,8 @@ $osSources = @(
     "pkg/kernel/oo/ee_oo_sched_entry_points.c",
     "pkg/kernel/oo/ee_oo_tp.c",
     "pkg/kernel/oo/ee_oo_trace.c",
+    "pkg/kernel/oo/ee_oo_multicore.c",
+    "pkg/kernel/oo/ee_oo_rpc.c",
     "pkg/std/kernel/ee_std_change_context.c",
     "pkg/std/kernel/ee_std_activation_cb.c",
     "pkg/std/kernel/ee_std_mp.c",
@@ -92,3 +94,21 @@ foreach ($src in $osSources) {
 Write-Host ""
 Write-Host "OS kernel syntax: checked $osChecked file(s), $osFailed failure(s)"
 if ($osFailed -ne 0) { exit 1 }
+
+# Multicore OS kernel syntax check (3-core host test configuration).
+$mcInclude = @("-I", "tests/mc") + $osInclude
+$mcChecked = 0
+$mcFailed = 0
+foreach ($src in ($osSources + @("tests/mc/test_os_multicore.c"))) {
+    $mcChecked++
+    & gcc -B $gccBin -std=c99 -Wall -Wextra -Wshadow `
+        -include tests/mc/ee_oscfg.h @mcInclude -fsyntax-only $src
+    if ($LASTEXITCODE -ne 0) {
+        $mcFailed++
+        Write-Host "FAILED (MC): $src" -ForegroundColor Red
+    }
+}
+
+Write-Host ""
+Write-Host "OS multicore syntax: checked $mcChecked file(s), $mcFailed failure(s)"
+if ($mcFailed -ne 0) { exit 1 }

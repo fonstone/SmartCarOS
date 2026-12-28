@@ -171,7 +171,7 @@ extern OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock);
 extern OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_unlock(OsEE_spin_lock *p_lock);
-extern TaskType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock);
+extern CoreIdType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock);
 #endif /* !OSEE_SINGLECORE */
 
 OSEE_STATIC_INLINE FUNC(void, OS_CODE)

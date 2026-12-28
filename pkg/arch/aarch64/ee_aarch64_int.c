@@ -51,6 +51,50 @@
 
 #include "ee_internal.h"
 
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_multicore.h"
+#include "ee_oo_rpc.h"
+
+#if defined(__GNUC__)
+#define OSEE_AARCH64_MC_WEAK
+#define OSEE_AARCH64_START_WEAK __attribute__((weak))
+#else
+#define OSEE_AARCH64_MC_WEAK
+#define OSEE_AARCH64_START_WEAK
+#endif
+
+#define OSEE_AARCH64_SGIR_TARGET_FILTER_SHIFT   24U
+#define OSEE_AARCH64_SGIR_TARGET_LIST_SHIFT     16U
+#define OSEE_AARCH64_SGIR_TARGET_LIST_ALL       0x00U
+#define OSEE_AARCH64_SGIR_TARGET_LIST_SELF      0x01U
+#define OSEE_AARCH64_SGIR_TARGET_LIST_MASK      0x02U
+#define OSEE_AARCH64_SGIR_SGI_ID_MASK           0x0FU
+
+static void osEE_aarch64_send_sgi(CoreIdType core_id, uint32_t sgi_id)
+{
+  uint32_t value;
+
+  value = ((uint32_t)OSEE_AARCH64_SGIR_TARGET_LIST_MASK <<
+           OSEE_AARCH64_SGIR_TARGET_FILTER_SHIFT) |
+          (((uint32_t)1U << core_id) <<
+           OSEE_AARCH64_SGIR_TARGET_LIST_SHIFT) |
+          (sgi_id & OSEE_AARCH64_SGIR_SGI_ID_MASK);
+  osEE_mmio_write32(OSEE_GICD_BASE + OSEE_GICD_SGIR, value);
+}
+
+static void osEE_aarch64_send_sgi_broadcast(uint32_t sgi_id)
+{
+  uint32_t value;
+
+  value = ((uint32_t)OSEE_AARCH64_SGIR_TARGET_LIST_ALL <<
+           OSEE_AARCH64_SGIR_TARGET_FILTER_SHIFT) |
+          ((uint32_t)OSEE_AARCH64_SGIR_TARGET_LIST_ALL <<
+           OSEE_AARCH64_SGIR_TARGET_LIST_SHIFT) |
+          (sgi_id & OSEE_AARCH64_SGIR_SGI_ID_MASK);
+  osEE_mmio_write32(OSEE_GICD_BASE + OSEE_GICD_SGIR, value);
+}
+#endif /* !OSEE_SINGLECORE */
+
 OsEE_aarch64_hnd_type
   osEE_aarch64_ppi_isr_vectors[OSEE_USED_CORES][OSEE_GIC_MIN_SPI_ID];
   
@@ -68,11 +112,26 @@ void osEE_aarch64_isr_wrapper(OsEE_ISR_CTX * p_isr_ctx)
     }
     {
 #if (!defined(OSEE_SINGLECORE))
-      /* Special IIRQ that ask the core to preempt actual TASK */
-      if (irqn == OSEE_AARCH64_RESCHEDULE_IIRQ)
+      /* Software generated inter-core interrupts (SGI). */
+      if (irqn < 4U)
       {
-        /* TODO: Implement Schedule Point in ISR2 */
-      } else
+        if (irqn == OSEE_AARCH64_SHUTDOWN_IIRQ)
+        {
+          osEE_gicc_eoi(irqn);
+          osEE_shutdown_isr_handler();
+        }
+        else if ((irqn == OSEE_AARCH64_RESCHEDULE_IIRQ) ||
+                 (irqn == OSEE_AARCH64_RPC_IIRQ))
+        {
+          osEE_gicc_eoi(irqn);
+          osEE_do_action_async();
+        }
+        else
+        {
+          osEE_gicc_eoi(irqn);
+        }
+        continue;
+      }
 #endif /* !OSEE_SINGLECORE */
       {
         OsEE_aarch64_hnd_type * p_hnd;
@@ -103,6 +162,9 @@ void osEE_aarch64_isr_wrapper(OsEE_ISR_CTX * p_isr_ctx)
       }
     }
   }
+#if (!defined(OSEE_SINGLECORE))
+  osEE_do_action_async();
+#endif /* !OSEE_SINGLECORE */
 }
 
 static StatusType osEE_aarch64_configure_isr2(OsEE_TDB * p_tdb, ISRSource source_id)
@@ -198,3 +260,141 @@ StatusType osEE_hal_set_isr2_source
   return ev;
 }
 #endif /* OSEE_API_DYNAMIC */
+
+#if (!defined(OSEE_SINGLECORE))
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_signal_core(CoreIdType core_id)
+{
+  if (core_id < (CoreIdType)OSEE_USED_CORES) {
+    osEE_aarch64_send_sgi(core_id, OSEE_AARCH64_RESCHEDULE_IIRQ);
+  }
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_signal_broadcast(void)
+{
+  osEE_aarch64_send_sgi_broadcast(OSEE_AARCH64_RESCHEDULE_IIRQ);
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_signal_core_rpc(CoreIdType core_id)
+{
+  if (core_id < (CoreIdType)OSEE_USED_CORES) {
+    osEE_aarch64_send_sgi(core_id, OSEE_AARCH64_RPC_IIRQ);
+  }
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_signal_core_shutdown_os(CoreIdType core_id)
+{
+  if (core_id < (CoreIdType)OSEE_USED_CORES) {
+    osEE_aarch64_send_sgi(core_id, OSEE_AARCH64_SHUTDOWN_IIRQ);
+  }
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_signal_core_terminate_app(CoreIdType core_id)
+{
+  if (core_id < (CoreIdType)OSEE_USED_CORES) {
+    osEE_aarch64_send_sgi(core_id, OSEE_AARCH64_TERMINATE_APP_IIRQ);
+  }
+}
+
+OSEE_AARCH64_START_WEAK OsEE_bool osEE_hal_start_core(CoreIdType core_id)
+{
+  /* SoC ports can override this weak hook with a PSCI CPU_ON sequence. */
+  return (core_id < (CoreIdType)OSEE_USED_CORES) ? OSEE_TRUE : OSEE_FALSE;
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_spin_init_lock(OsEE_spin_lock *p_lock)
+{
+  if (p_lock != NULL) {
+    __atomic_store_n(p_lock, 0U, __ATOMIC_RELEASE);
+  }
+}
+
+static uint32_t osEE_aarch64_spin_owner_tag(CoreIdType core_id)
+{
+  return (((uint32_t)core_id + 1UL) << 24U);
+}
+
+OSEE_AARCH64_MC_WEAK OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock)
+{
+  uint32_t expected;
+  uint32_t owner;
+  CoreIdType const core_id = osEE_get_curr_core_id();
+
+  if (p_lock == NULL) {
+    return OSEE_FALSE;
+  }
+  owner = osEE_aarch64_spin_owner_tag(core_id);
+  expected = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((expected & 0xFF000000UL) == owner) {
+    uint32_t const depth = expected & 0x00FFFFFFUL;
+
+    if (depth < 0x00FFFFFFUL) {
+      uint32_t const next = owner | (depth + 1U);
+
+      return (__atomic_compare_exchange_n(p_lock, &expected, next, 0,
+              __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) != 0)
+                 ? OSEE_TRUE
+                 : OSEE_FALSE;
+    }
+    return OSEE_FALSE;
+  }
+  expected = 0U;
+  if (__atomic_compare_exchange_n(p_lock, &expected, owner | 1U, 0,
+          __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) != 0) {
+    return OSEE_TRUE;
+  }
+  return OSEE_FALSE;
+}
+
+OSEE_AARCH64_MC_WEAK OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock)
+{
+  return osEE_hal_spin_try_lock(p_lock);
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_spin_lock(OsEE_spin_lock *p_lock)
+{
+  while (osEE_hal_spin_try_lock(p_lock) == OSEE_FALSE) {
+    __asm__ volatile ("yield");
+  }
+}
+
+OSEE_AARCH64_MC_WEAK void osEE_hal_spin_unlock(OsEE_spin_lock *p_lock)
+{
+  uint32_t value;
+  uint32_t owner;
+  CoreIdType const core_id = osEE_get_curr_core_id();
+
+  if (p_lock == NULL) {
+    return;
+  }
+  owner = osEE_aarch64_spin_owner_tag(core_id);
+  value = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((value & 0xFF000000UL) != owner) {
+    return;
+  }
+  while (value != 0U) {
+    uint32_t const depth = value & 0x00FFFFFFUL;
+    uint32_t const next = (depth > 1U) ? (owner | (depth - 1U)) : 0U;
+
+    if (__atomic_compare_exchange_n(p_lock, &value, next, 0,
+            __ATOMIC_RELEASE, __ATOMIC_RELAXED) != 0) {
+      break;
+    }
+  }
+}
+
+OSEE_AARCH64_MC_WEAK CoreIdType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock)
+{
+  uint32_t value;
+
+  if (p_lock == NULL) {
+    return OSEE_CORE_ID_INVALID;
+  }
+  value = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((value & 0xFF000000UL) == 0U) {
+    return OSEE_CORE_ID_INVALID;
+  }
+  return (CoreIdType)(((value >> 24U) & 0xFFU) - 1U);
+}
+
+#endif /* !OSEE_SINGLECORE */

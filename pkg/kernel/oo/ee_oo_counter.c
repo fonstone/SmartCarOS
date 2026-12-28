@@ -62,7 +62,7 @@
 #endif
 
 #if (!defined(OSEE_SINGLECORE))
-#include "ee_oo_rpc.h"
+#include "ee_oo_multicore.h"
 #endif
 
 FUNC(void, OS_CODE)
@@ -434,7 +434,7 @@ FUNC(void, OS_CODE)
 #endif
 
 #if (!defined(OSEE_SINGLECORE))
-    osEE_rpc_handler();
+    osEE_do_action_async();
 #endif
   }
 }

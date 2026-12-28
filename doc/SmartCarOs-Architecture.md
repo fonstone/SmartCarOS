@@ -185,3 +185,22 @@ OS 扩展：TP 预算/峰值 → ProtectionHook/ARI/DFX 快照 → Scm_ReportPro
 - BSW：AUTOSAR 模块前缀。
 - 历史监控命名已清除；监控模块为 `Scm`。
 - 许可证文本保留 ERIKA 版权（GPL 要求），产品衍生关系见 `NOTICE.md`。
+
+
+### 4.1 多核 OS 实现要点（补充）
+
+- 类型与共享状态：`CoreMaskType` 为 `uint32_t`；`OS_CORE_MAX_NUM` 默认按最大
+  `OSEE_USED_CORES` 与 4 配置。KCB 保存全局核掩码/关机标志，KDB 保存
+  `core_num`、`p_ccb_table[]` 与三启动屏障/关机屏障，CCB 保存每核 `core_lock`、
+  `action_async_queue`、`rpc_queue`、`core_id` 与 `is_autosar_core`。
+- 启动：`osEE_kernel_data_init_core` 按核初始化 CCB/Idle/TCB；`StartOS` 全部核
+  经三屏障同步，主核完成全局初始化后从核进入 STARTED，屏障 3 回调一次性启动
+  硬件计数器。
+- 跨核服务：`ActivateTask`/`SetEvent` 远端调用返回 pending 并入队目标核 RPC；
+  目标核在调度点、计数器 tick、ISR 退出与 Idle 调用 `osEE_do_action_async` 消费
+  RPC 与异步动作队列；白名单外服务拒绝并返回错误码。
+- 同步与原语：`osEE_hal_spin_lock` 采用 owner+递归深度编码，同核重入不丢锁；
+  `osEE_hal_spin_get_owner` 返回 `CoreIdType`；AArch64 使用 GICv2 SGIR 发送 SGI，
+  Cortex-M 使用 SoC MSCM/IIRQ 路由。
+- 关机：`ShutdownAllCores` 仅主核受理，设置全局关机标志与错误，向已启动其他
+  AUTOSAR 核发送关机信号，各核进入 `ShutdownOS` 屏障汇合后停机。

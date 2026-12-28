@@ -224,6 +224,20 @@ OSEE_STATIC_INLINE OsEE_isr_prio osEE_isr2_virt_to_hw_prio(TaskPrio virt_prio) {
 #define OSEE_GIC_MIN_PPI_ID   (16U)
 #define OSEE_GIC_MIN_SPI_ID   (32U)
 
+/* Software Generated Interrupt IDs used by multicore signalling. */
+#ifndef OSEE_AARCH64_RESCHEDULE_IIRQ
+#define OSEE_AARCH64_RESCHEDULE_IIRQ      (0U)
+#endif /* !OSEE_AARCH64_RESCHEDULE_IIRQ */
+#ifndef OSEE_AARCH64_RPC_IIRQ
+#define OSEE_AARCH64_RPC_IIRQ             (1U)
+#endif /* !OSEE_AARCH64_RPC_IIRQ */
+#ifndef OSEE_AARCH64_SHUTDOWN_IIRQ
+#define OSEE_AARCH64_SHUTDOWN_IIRQ        (2U)
+#endif /* !OSEE_AARCH64_SHUTDOWN_IIRQ */
+#ifndef OSEE_AARCH64_TERMINATE_APP_IIRQ
+#define OSEE_AARCH64_TERMINATE_APP_IIRQ   (3U)
+#endif /* !OSEE_AARCH64_TERMINATE_APP_IIRQ */
+
 /* Constant to indicate a spurious interrupt in all GIC versions */
 #define OSEE_GIC_SPURIOUS_ISR (0x3ffU) /* 1023 */
 
@@ -244,6 +258,7 @@ OSEE_STATIC_INLINE OsEE_isr_prio osEE_isr2_virt_to_hw_prio(TaskPrio virt_prio) {
 #define OSEE_GICD_ITARGETSR   (0x0800U)
 #define OSEE_GICD_ICFGR       (0x0C00U)
 #define OSEE_GICD_NSACR       (0x0E00U)
+#define OSEE_GICD_SGIR        (0x0F00U)
 
 /* GICD_CTLR bit definitions */
 #define OSEE_GICD_CTLR_ENABLE_G0_SHIFT  (0U)

@@ -166,10 +166,60 @@ FUNC(StatusType, OS_CODE)
 );
 
 #if (!defined(OSEE_SINGLECORE))
+FUNC(StatusType, OS_CODE)
+  StartCore
+(
+  VAR(CoreIdType, AUTOMATIC) CoreID,
+  P2VAR(StatusType, AUTOMATIC, OS_APPL_DATA) Status
+);
+
+FUNC(StatusType, OS_CODE)
+  StartCoreSingle
+(
+  VAR(CoreIdType, AUTOMATIC) CoreID
+);
+
+FUNC(StatusType, OS_CODE)
+  StartNonAutosarCore
+(
+  VAR(CoreIdType, AUTOMATIC) CoreID
+);
+
+FUNC(uint8_t, OS_CODE)
+  GetNumberOfActivatedCores
+(
+  void
+);
+
 FUNC(void, OS_CODE)
   ShutdownAllCores
 (
   VAR(StatusType, AUTOMATIC) Error
+);
+
+#if (!defined(OSEE_STARTCORE_COMPAT))
+#define OSEE_STARTCORE_COMPAT
+#define OSEE_STARTCORE_SELECT(_1, _2, NAME, ...) NAME
+#define StartCore(...) \
+  OSEE_STARTCORE_SELECT(__VA_ARGS__, StartCore, StartCoreSingle)(__VA_ARGS__)
+#endif /* !OSEE_STARTCORE_COMPAT */
+
+FUNC(StatusType, OS_CODE) ActivateTaskAsyn(VAR(TaskType, AUTOMATIC) TaskId);
+#if (defined(OSEE_HAS_EVENTS))
+FUNC(StatusType, OS_CODE) SetEventAsyn
+(
+  VAR(TaskType, AUTOMATIC) TaskId,
+  VAR(EventMaskType, AUTOMATIC) Mask
+);
+FUNC(StatusType, OS_CODE) ClearEventAsyn
+(
+  VAR(TaskType, AUTOMATIC) TaskId,
+  VAR(EventMaskType, AUTOMATIC) Mask
+);
+#endif /* OSEE_HAS_EVENTS */
+FUNC(StatusType, OS_CODE) TerminateTaskAsyn
+(
+  VAR(TaskType, AUTOMATIC) TaskId
 );
 #endif /* !OSEE_SINGLECORE */
 

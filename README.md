@@ -132,3 +132,22 @@ OS 仍使用 `mk/ee.mk` + `OSEE_OPT` + `OSEE_HAS_*` + `ee_oscfg.mk` 构建；
   `Fvm_Hal_TriggerKeyUpdate` 需接入密钥更新/新鲜度复位流程；`Crypto_Hal_GetEntropy`
   可接入硬件 TRNG；`IdsM_Hal_Alarm` 用于目标板告警上报。SecOC 发送路由固定 PDU 10
   （CanIf），E2E Profile 05 使用 `CSM_SERVICE_SECOC_CMAC`，调用前需完成密钥/服务初始化。
+
+
+## 7. 多核 OS 实现与验证（补充）
+
+- 基础类型：`CoreMaskType` 为 32 位核掩码，提供 `OS_CORE_ID_0`、`OS_CORE_ID_MASTER`
+  与可配置 `OS_CORE_MAX_NUM`；单核场景继续通过 `OSEE_SINGLECORE` 完整裁剪。
+- 控制块：KCB/KDB/CCB 补齐核掩码、非 AUTOSAR 核掩码、关机掩码、启动核计数、
+  全局关机标志、核状态与每核 RPC/异步动作队列。
+- 启动与关机：`StartCore`/`StartCoreSingle`/`StartNonAutosarCore` 完成主核权限、
+  核 ID、重复启动与硬件失败检查；三屏障回调、硬件计数器一次性启动与
+  `ShutdownAllCores` 关机广播/屏障汇合已接通。
+- 跨核 RPC：白名单 5 类服务，队列由自旋锁保护；队满返回 `E_OS_CORE`，
+  入队成功返回 `E_OS_SYS_RPC_REQUEST_PENDING`，目标核在安全点批量处理。
+- 异步动作队列：支持激活任务、设置事件、终止任务异步投递，队列满返回
+  `E_OS_CORE`，由目标核在调度点/中断退出/Idle 消费。
+- 核间 HAL：通用、Cortex-M 与 AArch64 提供 owner+嵌套计数自旋锁、SGI/IPI
+  信号及核启动钩子；AArch64 GICv2 SGIR 与 Cortex-M MSCM/IIRQ 路径已接入。
+- 测试：`tests/mc/test_os_multicore.c` 7 项三核测试通过（ASan/UBSan）；既有
+  `tests/host` 122 项通过；Cortex-M 语法检查 121 文件 0 失败。

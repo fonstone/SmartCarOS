@@ -59,6 +59,10 @@
 #include "ee_oo_trace.h"
 #endif /* OSEE_HAS_ARTI */
 
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_rpc.h"
+#endif /* !OSEE_SINGLECORE */
+
 /* [SWS_Os_00299] The Operating System module shall provide the services
    DisableAllInterrupts(), EnableAllInterrupts(), SuspendAllInterrupts(),
    ResumeAllInterrupts() prior to calling StartOS() and after calling
@@ -234,18 +238,28 @@ FUNC(StatusType, OS_CODE)
       p_cdb = osEE_get_task_curr_core(p_tdb_act);
 
     if (p_tdb_act->task_type <= OSEE_TASK_TYPE_EXTENDED) {
-      CONST(OsEE_reg, AUTOMATIC)  flags = osEE_begin_primitive();
+#if (!defined(OSEE_SINGLECORE))
+      if (p_tdb_act->orig_core_id != osEE_get_curr_core_id()) {
+        ev = osEE_rpc_request(p_tdb_act->orig_core_id,
+                              RPC_SVC_ACTIVATE_TASK,
+                              (uint32_t)TaskID, 0U);
+      } else
+#endif /* !OSEE_SINGLECORE */
+      {
+        CONST(OsEE_reg, AUTOMATIC)  flags = osEE_begin_primitive();
 
-      ev = osEE_scheduler_task_activated(p_kdb, p_cdb, p_tdb_act, OSEE_TRUE);
+        ev = osEE_scheduler_task_activated(p_kdb, p_cdb, p_tdb_act,
+                                           OSEE_TRUE);
 
-      osEE_end_primitive(flags);
+        osEE_end_primitive(flags);
+      }
     } else {
       ev = E_OS_ID;
     }
   }
 
 #if (defined(OSEE_HAS_ERRORHOOK))
-  if (ev != E_OK) {
+  if ((ev != E_OK) && (ev != E_OS_SYS_RPC_REQUEST_PENDING)) {
     VAR(OsEE_api_param, AUTOMATIC)
       param;
     CONSTP2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA)
@@ -734,9 +748,20 @@ FUNC(StatusType, OS_CODE)
   {
     CONSTP2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)
       p_tdb = (*p_kdb->p_tdb_ptr_array)[TaskID];
-    /* XXX: This SHALL be atomic. Sure for TriCore,
-            visually check generate asm for each architecture */
-    CONST(TaskType, AUTOMATIC) local_state = p_tdb->p_tcb->status;
+    TaskType local_state;
+#if (!defined(OSEE_SINGLECORE))
+    CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA)
+      p_cdb_state = osEE_get_task_curr_core(p_tdb);
+    CONST(OsEE_reg, AUTOMATIC)
+      flags = osEE_begin_primitive();
+
+    osEE_lock_core(p_cdb_state);
+    local_state = p_tdb->p_tcb->status;
+    osEE_unlock_core(p_cdb_state);
+    osEE_end_primitive(flags);
+#else
+    local_state = p_tdb->p_tcb->status;
+#endif /* !OSEE_SINGLECORE */
     switch (local_state) {
       case OSEE_TASK_SUSPENDED:
         (*State) = SUSPENDED;
@@ -1209,56 +1234,65 @@ FUNC(StatusType, OS_CODE)
   } else {
     CONSTP2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)
       p_tdb_waking_up = (*p_kdb->p_tdb_ptr_array)[TaskID];
-    CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA)
-      p_tcb_waking_up = p_tdb_waking_up->p_tcb;
-    CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA)
-      p_cdb_waking_up = osEE_get_task_curr_core(p_tdb_waking_up);
-    CONST(OsEE_reg, AUTOMATIC)
-      flags = osEE_begin_primitive();
+#if (!defined(OSEE_SINGLECORE))
+    if (p_tdb_waking_up->orig_core_id != osEE_get_curr_core_id()) {
+      ev = osEE_rpc_request(p_tdb_waking_up->orig_core_id,
+                            RPC_SVC_SET_EVENT,
+                            (uint32_t)TaskID, (uint32_t)Mask);
+    } else
+#endif /* !OSEE_SINGLECORE */
+    {
+      CONSTP2VAR(OsEE_TCB, AUTOMATIC, OS_APPL_DATA)
+        p_tcb_waking_up = p_tdb_waking_up->p_tcb;
+      CONSTP2VAR(OsEE_CDB, AUTOMATIC, OS_APPL_DATA)
+        p_cdb_waking_up = osEE_get_task_curr_core(p_tdb_waking_up);
+      CONST(OsEE_reg, AUTOMATIC)
+        flags = osEE_begin_primitive();
 
-    /* XXX: In case of multicore, I need at least reentrant spinlocks!!! */
-    osEE_lock_core(p_cdb_waking_up);
+      osEE_lock_core(p_cdb_waking_up);
 
 #if (defined(OSEE_HAS_CHECKS))
-    if (p_tdb_waking_up->task_type != OSEE_TASK_TYPE_EXTENDED) {
-      osEE_unlock_core(p_cdb_waking_up);
-      osEE_end_primitive(flags);
-      ev = E_OS_ACCESS;
-    } else
-    if (p_tcb_waking_up->status == OSEE_TASK_SUSPENDED) {
-      osEE_unlock_core(p_cdb_waking_up);
-      osEE_end_primitive(flags);
-      ev = E_OS_STATE;
-    } else
+      if (p_tdb_waking_up->task_type != OSEE_TASK_TYPE_EXTENDED) {
+        osEE_unlock_core(p_cdb_waking_up);
+        osEE_end_primitive(flags);
+        ev = E_OS_ACCESS;
+      } else
+      if (p_tcb_waking_up->status == OSEE_TASK_SUSPENDED) {
+        osEE_unlock_core(p_cdb_waking_up);
+        osEE_end_primitive(flags);
+        ev = E_OS_STATE;
+      } else
 #endif /* OSEE_HAS_CHECKS */
-    {
-      /* Set the event mask only if the task is not suspended */
-      p_tcb_waking_up->event_mask |= Mask;
-
-      if (((p_tcb_waking_up->wait_mask & Mask) != 0U) &&
-          (p_tcb_waking_up->status == OSEE_TASK_WAITING))
       {
-        CONSTP2VAR(OsEE_SN, AUTOMATIC, OS_APPL_DATA)
-          p_sn = osEE_sn_alloc(&p_cdb_waking_up->p_ccb->p_free_sn);
+        /* Set the event mask only if the task is not suspended */
+        p_tcb_waking_up->event_mask |= Mask;
 
-        p_sn->p_tdb = p_tdb_waking_up;
-
-        /* Release the TASK (and the SN) */
-        if (osEE_scheduler_task_unblocked(p_kdb, p_cdb_waking_up, p_sn))
+        if (((p_tcb_waking_up->wait_mask & Mask) != 0U) &&
+            (p_tcb_waking_up->status == OSEE_TASK_WAITING))
         {
-          (void)osEE_scheduler_task_preemption_point(p_kdb, p_cdb_waking_up);
+          CONSTP2VAR(OsEE_SN, AUTOMATIC, OS_APPL_DATA)
+            p_sn = osEE_sn_alloc(&p_cdb_waking_up->p_ccb->p_free_sn);
+
+          p_sn->p_tdb = p_tdb_waking_up;
+
+          /* Release the TASK (and the SN) */
+          if (osEE_scheduler_task_unblocked(p_kdb, p_cdb_waking_up, p_sn))
+          {
+            (void)osEE_scheduler_task_preemption_point(p_kdb,
+                                                       p_cdb_waking_up);
+          }
         }
+
+        osEE_unlock_core(p_cdb_waking_up);
+        osEE_end_primitive(flags);
+
+        ev = E_OK;
       }
-
-      osEE_unlock_core(p_cdb_waking_up);
-      osEE_end_primitive(flags);
-
-      ev = E_OK;
     }
   }
 
 #if (defined(OSEE_HAS_ERRORHOOK))
-  if (ev != E_OK) {
+  if ((ev != E_OK) && (ev != E_OS_SYS_RPC_REQUEST_PENDING)) {
     VAR(OsEE_api_param, AUTOMATIC)
       param;
     CONST(OsEE_reg, AUTOMATIC)

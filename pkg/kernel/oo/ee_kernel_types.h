@@ -90,7 +90,7 @@ typedef VAR(unsigned char, TYPEDEF) OsEE_byte;
 #define OSEE_MAX_BYTE               ((OsEE_byte)-1)
 
 #if (!defined(OSEE_CORE_MASK_TYPE))
-#define OSEE_CORE_MASK_TYPE                       VAR(unsigned char, TYPEDEF)
+#define OSEE_CORE_MASK_TYPE                       VAR(uint32_t, TYPEDEF)
 #endif /* !OSEE_CORE_MASK_TYPE */
 typedef OSEE_CORE_MASK_TYPE                       CoreMaskType;
 
@@ -107,9 +107,23 @@ typedef OsEE_bool                                 boolean;
 #ifndef OSEE_CORE_ID_MASTER
 #define OSEE_CORE_ID_MASTER                       ((CoreIdType)0U)
 #endif /* !OSEE_CORE_ID_MASTER */
+#ifndef OS_CORE_ID_0
+#define OS_CORE_ID_0                              ((CoreIdType)0U)
+#endif /* !OS_CORE_ID_0 */
 #ifndef OS_CORE_ID_MASTER
 #define OS_CORE_ID_MASTER                         OSEE_CORE_ID_MASTER
 #endif /* !OS_CORE_ID_MASTER */
+#ifndef OS_CORE_MAX_NUM
+#ifdef OSEE_USED_CORES
+#define OS_CORE_MAX_NUM                           \
+  ((OSEE_USED_CORES) > 4U ? (OSEE_USED_CORES) : 4U)
+#else
+#define OS_CORE_MAX_NUM                           4U
+#endif /* OSEE_USED_CORES */
+#endif /* !OS_CORE_MAX_NUM */
+#ifndef OSEE_CORE_ID_INVALID
+#define OSEE_CORE_ID_INVALID                      ((CoreIdType)0xFFU)
+#endif /* !OSEE_CORE_ID_INVALID */
 #ifndef OS_CORE_NUM
 #if (defined(OSEE_SINGLECORE))
 #define OS_CORE_NUM                               ((CoreNumType)1U)
@@ -133,6 +147,7 @@ struct OsEE_CDB_tag;
 typedef volatile uint32_t OsEE_spin_lock;
 #define OSEE_SPIN_LOCK_TYPE OsEE_spin_lock
 #endif
+typedef OsEE_spin_lock OsEE_spinlock_t;
 
 /* Multicore startup/shutdown synchronization barrier.  The low bitmap
  * (enter_mask) records cores that reached the barrier and the high bitmap
@@ -407,6 +422,74 @@ typedef struct OsEE_autostart_tdb_tag {
 } OSEE_CONST OsEE_autostart_tdb;
 #endif /* !OSEE_HAS_AUTOSTART_TASK */
 
+#if (!defined(OSEE_SINGLECORE))
+#ifndef OS_RPC_QUEUE_DEPTH
+#define OS_RPC_QUEUE_DEPTH                        8U
+#endif /* !OS_RPC_QUEUE_DEPTH */
+#ifndef OSEE_RPC_QUEUE_SIZE
+#define OSEE_RPC_QUEUE_SIZE                       OS_RPC_QUEUE_DEPTH
+#endif /* !OSEE_RPC_QUEUE_SIZE */
+#ifndef OS_ACTION_QUEUE_DEPTH
+#define OS_ACTION_QUEUE_DEPTH                     8U
+#endif /* !OS_ACTION_QUEUE_DEPTH */
+
+/** @brief Cross-core RPC service whitelist. */
+typedef enum OsEE_RpcServiceId_tag {
+  RPC_SVC_ACTIVATE_TASK = 0,
+  RPC_SVC_SET_EVENT,
+  RPC_SVC_CLEAR_EVENT,
+  RPC_SVC_TERMINATE_TASK,
+  RPC_SVC_GET_TASK_STATE,
+  RPC_SVC_MAX
+} OsEE_RpcServiceId;
+
+typedef OsEE_RpcServiceId OsEE_RpcServiceType;
+
+/** @brief Cross-core RPC request entry. */
+typedef struct OsEE_RpcRequestType_tag {
+  VAR(OsEE_RpcServiceId, TYPEDEF)   service;
+  VAR(uint32_t, TYPEDEF)            param1;
+  VAR(uint32_t, TYPEDEF)            param2;
+  VAR(StatusType, TYPEDEF)          result;
+  VAR(boolean, TYPEDEF)             completed;
+  VAR(uint32_t, TYPEDEF)            out_value;
+  /* Kept for compatibility with the legacy pending flag. */
+  VAR(volatile uint8_t, TYPEDEF)    used;
+} OsEE_RpcRequestType;
+
+/** @brief Per-core RPC request ring queue. */
+typedef struct OsEE_RpcQueue_t_tag {
+  VAR(OsEE_RpcRequestType, TYPEDEF) buf[OS_RPC_QUEUE_DEPTH];
+  VAR(volatile uint8_t, TYPEDEF)    head;
+  VAR(volatile uint8_t, TYPEDEF)    tail;
+  VAR(volatile uint8_t, TYPEDEF)    count;
+  VAR(OsEE_spin_lock, TYPEDEF)      lock;
+} OsEE_RpcQueue_t;
+
+/** @brief Cross-core asynchronous action type. */
+typedef enum OsEE_ActionType_tag {
+  ACTION_ACTIVATE_TASK = 0,
+  ACTION_SET_EVENT,
+  ACTION_TERMINATE_TASK
+} OsEE_ActionType;
+
+/** @brief Cross-core asynchronous action entry. */
+typedef struct OsEE_ActionEntryType_tag {
+  VAR(OsEE_ActionType, TYPEDEF)     type;
+  VAR(uint32_t, TYPEDEF)            param1;
+  VAR(uint32_t, TYPEDEF)            param2;
+} OsEE_ActionEntryType;
+
+/** @brief Per-core asynchronous action ring queue. */
+typedef struct OsEE_ActionQueue_t_tag {
+  VAR(OsEE_ActionEntryType, TYPEDEF) buf[OS_ACTION_QUEUE_DEPTH];
+  VAR(volatile uint8_t, TYPEDEF)     head;
+  VAR(volatile uint8_t, TYPEDEF)     tail;
+  VAR(volatile uint8_t, TYPEDEF)     count;
+  VAR(OsEE_spin_lock, TYPEDEF)       lock;
+} OsEE_ActionQueue_t;
+#endif /* !OSEE_SINGLECORE */
+
 typedef struct OsEE_CCB_tag {
   P2VAR(OsEE_TDB, TYPEDEF, OS_APPL_DATA)        p_curr;
 #if (!defined(OSEE_SINGLECORE)) && (defined(OSEE_SCHEDULER_GLOBAL))
@@ -448,10 +531,19 @@ typedef struct OsEE_CCB_tag {
   P2VAR(struct OsEE_CDB_tag, TYPEDEF, OS_APPL_DATA) p_cdb;
   P2VAR(OsEE_App, TYPEDEF, OS_APPL_DATA)        p_curr_app;
   P2VAR(struct OsEE_CCB_tag, TYPEDEF, OS_APPL_DATA) p_next;
-  VAR(OsEE_spin_lock, TYPEDEF)                  p_lock;
+  union {
+    VAR(OsEE_spin_lock, TYPEDEF)                p_lock;
+    VAR(OsEE_spinlock_t, TYPEDEF)               core_lock;
+  };
   /* Start/shutdown state and idle power management additions. */
   VAR(OsEE_StateType, TYPEDEF)                  coreState;
   VAR(boolean, TYPEDEF)                         idle_halt_enable;
+#if (!defined(OSEE_SINGLECORE))
+  VAR(OsEE_ActionQueue_t, TYPEDEF)              action_async_queue;
+  VAR(OsEE_RpcQueue_t, TYPEDEF)                 rpc_queue;
+  VAR(CoreIdType, TYPEDEF)                      core_id;
+  VAR(boolean, TYPEDEF)                         is_autosar_core;
+#endif /* !OSEE_SINGLECORE */
 } OsEE_CCB;
 
 typedef struct OsEE_CDB_tag {
@@ -500,6 +592,16 @@ typedef struct OsEE_KCB_tag {
   /* To not have an empty struct */
   VAR(OsEE_reg, TYPEDEF)                  dummy;
 #endif /* !OSEE_SCHEDULER_GLOBAL && !OSEE_API_DYNAMIC */
+#if (!defined(OSEE_SINGLECORE))
+  /* Multicore global dynamic state shared by all cores. */
+  VAR(CoreMaskType, TYPEDEF)              ar_core_mask;
+  VAR(CoreMaskType, TYPEDEF)              not_ar_core_mask;
+  VAR(CoreMaskType, TYPEDEF)              ar_shutdown_mask;
+  VAR(CoreNumType, TYPEDEF)               ar_num_core_started;
+  VAR(StatusType, TYPEDEF)                init_error;
+  VAR(boolean, TYPEDEF)                   global_shutdown_flag;
+  VAR(OsEE_spin_lock, TYPEDEF)            lock;
+#endif /* !OSEE_SINGLECORE */
 } OsEE_KCB;
 
 typedef struct OsEE_KDB_tag {
@@ -542,6 +644,11 @@ typedef struct OsEE_KDB_tag {
   VAR(OsEE_barrier_t, TYPEDEF)                     shutdown_barrier;
   VAR(boolean, TYPEDEF)                            initError;
   VAR(StatusType, TYPEDEF)                         initErrorCode;
+#if (!defined(OSEE_SINGLECORE))
+  VAR(CoreNumType, TYPEDEF)                        core_num;
+  P2VAR(OsEE_CCB, TYPEDEF, OS_APPL_DATA)
+    p_ccb_table[OS_CORE_MAX_NUM];
+#endif /* !OSEE_SINGLECORE */
 } OsEE_KDB;
 
 #if (defined(OSEE_API_EXTENSION))

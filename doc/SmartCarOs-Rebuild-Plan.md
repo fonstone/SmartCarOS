@@ -100,3 +100,16 @@ J1–J4（TP/ARTI/ORTI/DFX/栈监控/钩子体系与 Scm 通道）；`test_bsw_s
 K1–K4（EcuM/BswM/StbM/Tm/IoHwAb/WdgM/Common/Dfs/Det）；
 `crypto_selftest.c` 提供独立密码学套件（含 NIST/RFC 向量、Fvm NvM 桩持久化与 SecOC PduR 回环）。
 Device Guard 解除后可直接运行。
+
+
+## 多核模块完成记录
+
+- 工作包 G 多核：已完成。新增 32 位核掩码、KCB/KDB/CCB 多核字段、核静态归属
+  校验、三屏障启动回调与硬件计数器一次性启动、主核协调关机及关机屏障。
+- RPC/异步动作：`ee_oo_rpc.*` 基于 CCB 环形队列与队列自旋锁实现 5 服务白名单；
+  支持 `E_OS_CORE`/`E_OS_SYS_RPC_REQUEST_PENDING`/`E_OS_ID`/`E_OS_VALUE`；
+  增加异步动作队列与 `ActivateTaskAsyn`/`SetEventAsyn`/`TerminateTaskAsyn`。
+- HAL：通用弱默认、Cortex-M 弱默认与 AArch64 GIC SGIR 均提供核间信号/启动/
+  递归 owner 自旋锁；Cortex-M/AArch64 中断退出接入安全点消费。
+- 验收：三核主机测试 `tests/mc/test_os_multicore.c` 7 项通过（ASan/UBSan）；
+  单核主机测试 122 项通过；Cortex-M 语法 121 文件 0 失败；规范扫描 0 违规。

@@ -25,6 +25,10 @@ FUNC(AppModeType, OS_CODE) osEE_oo_StartAndDownGetActiveApplicationMode
 
 /* Data initialization (reset-time entry, CCB, KDB and Idle task). */
 void osEE_kernel_data_init(void);
+FUNC(void, OS_CODE) osEE_kernel_data_init_core
+(
+  VAR(CoreIdType, AUTOMATIC) core_id
+);
 FUNC(void, OS_CODE) osEE_ccb_data_init
 (
   P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb
@@ -67,6 +71,10 @@ FUNC(void, OS_CODE) osEE_autostart_all(void);
 FUNC(void, OS_CODE) osEE_shutdown_os_extra
 (
   VAR(StatusType, AUTOMATIC) Error
+);
+FUNC(void, OS_CODE) osEE_shutdown_barrier_wait
+(
+  void
 );
 
 /* Ordered shutdown cleanup helpers. */

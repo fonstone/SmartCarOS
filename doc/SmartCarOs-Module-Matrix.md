@@ -167,3 +167,16 @@
 | OS 内存保护验收 | H1–H5 应用/ACL/可信函数/MMU/SMMU/MPU/PMP/外设/栈监控 | 已验证（`test_os_memory_protection.c` 9 项；主机 122 项全通过） |
 | BSW 服务层验收 | K1 EcuM 状态/时序、K2 BswM 仲裁、K3 StbM/Tm/IoHwAb、K4 WdgM/Common/Dfs/Det | 已验证（`test_bsw_services.c` 9 项全通过） |
 | 命名清理 | 历史监控命名零残留 | 已验证（全仓 0 命中） |
+
+
+## 多核补充状态
+
+| 项 | 文件 | 状态 |
+| --- | --- | --- |
+| 多核控制块与启动/关机 | `ee_kernel_types.h`、`ee_oo_multicore.*` | 已完成（KCB/KDB/CCB、三屏障、关机） |
+| 跨核 RPC 与异步动作 | `ee_oo_rpc.*`、`ee_oo_api_osek.*` | 已完成（白名单、队列锁、异步动作） |
+| 核间 HAL | `ee_std_change_context.c`、`ee_aarch64_int.c` | 已完成（递归自旋锁、SGI/IPI） |
+
+`tests/mc/test_os_multicore.c` 在三核配置下覆盖 KCB/KDB/CCB 绑定、核心启动错误码、
+RPC 白名单与队列满、跨核激活/事件/任务状态、异步动作、屏障复用、自旋锁重入、
+StartOS 主流程与 ShutdownAllCores，共 7 项通过。

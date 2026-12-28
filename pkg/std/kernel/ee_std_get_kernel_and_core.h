@@ -45,6 +45,9 @@ extern OsEE_CCB CCB;
 #ifndef osEE_ccb_var
 #define osEE_ccb_var CCB
 #endif
+#ifndef osEE_kcb_var
+#define osEE_kcb_var KCB
+#endif
 
 #if ((defined(OSEE_API_DYNAMIC)) || (defined(EE_API_DYNAMIC))) && \
     (defined(OSEE_SINGLECORE))
@@ -55,9 +58,19 @@ extern OsEE_TDB *tdb_ptr_array[OSEE_TASK_ARRAY_SIZE + OSEE_USED_CORES];
 #endif
 
 #if (!defined(OSEE_SINGLECORE))
-/* Architecture HAL primitives used for kernel/core locks. */
+/* Architecture HAL primitives used for kernel/core locks and signals. */
+extern void osEE_hal_spin_init_lock(OsEE_spin_lock *p_lock);
+extern OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock);
+extern OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_unlock(OsEE_spin_lock *p_lock);
+extern CoreIdType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock);
+extern OsEE_bool osEE_hal_start_core(CoreIdType core_id);
+extern void osEE_hal_signal_core(CoreIdType core_id);
+extern void osEE_hal_signal_broadcast(void);
+extern void osEE_hal_signal_core_rpc(CoreIdType core_id);
+extern void osEE_hal_signal_core_shutdown_os(CoreIdType core_id);
+extern void osEE_hal_signal_core_terminate_app(CoreIdType core_id);
 #endif
 
 OSEE_STATIC_INLINE OsEE_CDB *osEE_get_core(CoreIdType core_id)
@@ -67,12 +80,44 @@ OSEE_STATIC_INLINE OsEE_CDB *osEE_get_core(CoreIdType core_id)
   return &osEE_cdb_var;
 #elif (defined(OSEE_GET_CURR_CORE_OVERRIDE))
   extern OsEE_CDB *osEE_get_core_override(CoreIdType core_id);
+  if ((core_id < (CoreIdType)OS_CORE_MAX_NUM) &&
+      (osEE_kdb_var.p_ccb_table[core_id] != NULL) &&
+      (osEE_kdb_var.p_ccb_table[core_id]->p_cdb != NULL) &&
+      (((CoreIdType)osEE_kdb_var.p_ccb_table[core_id]->core_id) == core_id)) {
+    return (OsEE_CDB *)osEE_kdb_var.p_ccb_table[core_id]->p_cdb;
+  }
   return osEE_get_core_override(core_id);
 #else
   extern OsEE_CDB osEE_cdb_array[OSEE_USED_CORES];
+  if ((core_id < (CoreIdType)OS_CORE_MAX_NUM) &&
+      (core_id < (CoreIdType)OSEE_USED_CORES) &&
+      (osEE_kdb_var.p_ccb_table[core_id] != NULL) &&
+      (osEE_kdb_var.p_ccb_table[core_id]->p_cdb != NULL) &&
+      (((CoreIdType)osEE_kdb_var.p_ccb_table[core_id]->core_id) == core_id)) {
+    return (OsEE_CDB *)osEE_kdb_var.p_ccb_table[core_id]->p_cdb;
+  }
+  if (core_id >= (CoreIdType)OSEE_USED_CORES) {
+    return NULL;
+  }
   return &osEE_cdb_array[core_id];
 #endif
 }
+
+#if (!defined(OSEE_SINGLECORE))
+OSEE_STATIC_INLINE OsEE_CCB *osEE_get_ccb(CoreIdType core_id)
+{
+  OsEE_CDB *p_cdb;
+
+  if (core_id >= (CoreIdType)OS_CORE_MAX_NUM) {
+    return NULL;
+  }
+  if (osEE_kdb_var.p_ccb_table[core_id] != NULL) {
+    return osEE_kdb_var.p_ccb_table[core_id];
+  }
+  p_cdb = osEE_get_core(core_id);
+  return (p_cdb != NULL) ? p_cdb->p_ccb : NULL;
+}
+#endif /* !OSEE_SINGLECORE */
 
 #if (!defined(OSEE_GET_CURR_CORE_OVERRIDE))
 OSEE_STATIC_INLINE OsEE_CDB *osEE_get_curr_core(void)
@@ -124,7 +169,7 @@ OSEE_STATIC_INLINE void osEE_lock_core_id(CoreIdType core_id)
 #if (!defined(OSEE_SINGLECORE))
   OsEE_CDB *p_cdb = osEE_get_core(core_id);
   if ((p_cdb != NULL) && (p_cdb->p_ccb != NULL)) {
-    osEE_hal_spin_lock(&p_cdb->p_ccb->p_lock);
+    osEE_hal_spin_lock(&p_cdb->p_ccb->core_lock);
   }
 #else
   (void)core_id;
@@ -135,7 +180,7 @@ OSEE_STATIC_INLINE void osEE_lock_core(OsEE_CDB *const p_cdb)
 {
 #if (!defined(OSEE_SINGLECORE))
   if ((p_cdb != NULL) && (p_cdb->p_ccb != NULL)) {
-    osEE_hal_spin_lock(&p_cdb->p_ccb->p_lock);
+    osEE_hal_spin_lock(&p_cdb->p_ccb->core_lock);
   }
 #else
   (void)p_cdb;
@@ -174,7 +219,7 @@ OSEE_STATIC_INLINE void osEE_unlock_core_id(CoreIdType core_id)
 #if (!defined(OSEE_SINGLECORE))
   OsEE_CDB *p_cdb = osEE_get_core(core_id);
   if ((p_cdb != NULL) && (p_cdb->p_ccb != NULL)) {
-    osEE_hal_spin_unlock(&p_cdb->p_ccb->p_lock);
+    osEE_hal_spin_unlock(&p_cdb->p_ccb->core_lock);
   }
 #else
   (void)core_id;
@@ -185,7 +230,7 @@ OSEE_STATIC_INLINE void osEE_unlock_core(OsEE_CDB *const p_cdb)
 {
 #if (!defined(OSEE_SINGLECORE))
   if ((p_cdb != NULL) && (p_cdb->p_ccb != NULL)) {
-    osEE_hal_spin_unlock(&p_cdb->p_ccb->p_lock);
+    osEE_hal_spin_unlock(&p_cdb->p_ccb->core_lock);
   }
 #else
   (void)p_cdb;

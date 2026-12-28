@@ -242,3 +242,22 @@ Cortex-R 移植的 HAL/上下文/定时器/多核清单见 `doc/porting-cortex-r
   StartOS 屏障/自动启动/钩子/检查失败/CPU 启动失败、Shutdown 清理/非法状态、
   ControlIdle/Idle 循环、应用模式解析）在 WSL gcc 与 ASan/UBSan 下通过；
   另在多核测试配置下验证三屏障/模式冲突/关机屏障与 ShutdownAllCores 跨核信号。
+
+
+### A.1.5 多核实现与验收（补充）
+
+- 类型：`CoreMaskType` 为 `uint32_t`，提供 `OS_CORE_ID_0`、`OS_CORE_ID_MASTER`、
+  `OS_CORE_MAX_NUM`；`OsEE_RpcRequestType` 含 service/param1/param2/result/
+  completed/out_value/used，`OsEE_ActionQueue_t` 与 `OsEE_RpcQueue_t` 位于 CCB。
+- 多核启动：`StartCore` 仅主核可调用，校验核号与状态并同步 KDB/KCB 核掩码与
+  计数；`StartNonAutosarCore` 维护 `not_ar_core_mask`；`ShutdownAllCores` 设置
+  `global_shutdown_flag`/`init_error`、广播关机信号并汇合关机屏障。
+- 安全点：`ee_oo_rpc.c` 提供白名单 5 服务、队列满 `E_OS_CORE`、入队成功
+  `E_OS_SYS_RPC_REQUEST_PENDING`；`ee_oo_multicore.c` 的 `osEE_do_action_async`
+  在调度点、计数器 tick、中断退出与 Idle 消费 RPC 与异步动作。
+- HAL：`ee_std_change_context.c` 提供通用弱默认自旋锁/信号/启动；Cortex-M
+  `ee_cortex_m_mc_hal_internal.c` 与 `ee_cortex_m_int.c` 提供递归锁与 ISR 安全点；
+  AArch64 `ee_aarch64_int.c` 实现 GICv2 SGIR SGI、递归锁、启动钩子与通知处理。
+- 验证：`tests/mc/test_os_multicore.c` 三核主机测试 7 项通过（ASan/UBSan）；
+  `tests/host` 122 项通过；Cortex-M 语法 121 文件 0 失败；`check_standard.ps1`
+  扫描 447 文件 0 违规。

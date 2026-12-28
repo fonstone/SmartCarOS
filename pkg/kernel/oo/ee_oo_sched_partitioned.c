@@ -57,6 +57,10 @@
 #include "ee_oo_trace.h"
 #endif /* OSEE_HAS_ARTI */
 
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_multicore.h"
+#endif /* !OSEE_SINGLECORE */
+
 static FUNC(OsEE_bool, OS_CODE)
   osEE_scheduler_task_activated_insert_rq
 (
@@ -166,7 +170,7 @@ FUNC(StatusType, OS_CODE)
     }
     ev = E_OK;
   } else {
-    osEE_unlock_kernel();
+    osEE_unlock_core(p_cdb);
     ev = E_OS_LIMIT;
   }
   return ev;
@@ -360,6 +364,11 @@ FUNC(OsEE_bool, OS_CODE)
 
   /* Touch unused parameters */
   (void)p_kdb;
+#if (!defined(OSEE_SINGLECORE))
+  if (p_cdb == osEE_get_curr_core()) {
+    osEE_do_action_async();
+  }
+#endif /* !OSEE_SINGLECORE */
   /* Lock the Scheduler */
   osEE_lock_core(p_cdb);
 

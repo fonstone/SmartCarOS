@@ -27,11 +27,16 @@ extern OsEE_reg osEE_test_prepare_ipl(OsEE_reg flags, TaskPrio virt_prio);
 
 #if (!defined(OSEE_SINGLECORE))
 extern void osEE_hal_spin_init_lock(OsEE_spin_lock *p_lock);
+extern OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock);
+extern OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_lock(OsEE_spin_lock *p_lock);
 extern void osEE_hal_spin_unlock(OsEE_spin_lock *p_lock);
+extern CoreIdType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock);
 extern void osEE_hal_signal_broadcast(void);
 extern void osEE_hal_signal_core(CoreIdType core_id);
 extern void osEE_hal_signal_core_shutdown_os(CoreIdType core_id);
+extern void osEE_hal_signal_core_rpc(CoreIdType core_id);
+extern void osEE_hal_signal_core_terminate_app(CoreIdType core_id);
 extern OsEE_bool osEE_hal_start_core(CoreIdType core_id);
 #endif /* !OSEE_SINGLECORE */
 

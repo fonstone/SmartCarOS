@@ -24,6 +24,8 @@ set(SMARTCAROS_OS_HOST_SOURCES
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_entry_points.c"
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_tp.c"
     "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_trace.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_multicore.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_rpc.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_change_context.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_activation_cb.c"
     "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_mp.c"
@@ -35,13 +37,9 @@ set(SMARTCAROS_OS_HOST_SOURCES
     "${CMAKE_SOURCE_DIR}/pkg/drivers/pmp/Mm_Pmp.c"
 )
 
-add_executable(smartcaros_host_tests
-    ${SMARTCAROS_TEST_SOURCES}
-    ${SMARTCAROS_OS_HOST_SOURCES}
-)
-target_include_directories(smartcaros_host_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/host
+set(SMARTCAROS_OS_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/host/os_arch
+    ${CMAKE_CURRENT_SOURCE_DIR}/host
     ${CMAKE_SOURCE_DIR}/LIB/bmc
     ${CMAKE_SOURCE_DIR}/LIB/MemMap
     ${CMAKE_SOURCE_DIR}/pkg/kernel/oo
@@ -54,7 +52,46 @@ target_include_directories(smartcaros_host_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/pkg/common/compilers
     ${CMAKE_SOURCE_DIR}/pkg/common/utils
 )
+
+add_executable(smartcaros_host_tests
+    ${SMARTCAROS_TEST_SOURCES}
+    ${SMARTCAROS_OS_HOST_SOURCES}
+)
+target_include_directories(smartcaros_host_tests PRIVATE
+    ${SMARTCAROS_OS_INCLUDE_DIRS}
+)
 target_link_libraries(smartcaros_host_tests PRIVATE smartcaros_bsw)
 target_compile_features(smartcaros_host_tests PRIVATE c_std_99)
 
 add_test(NAME smartcaros_host_tests COMMAND smartcaros_host_tests)
+
+# Multicore host suite: same host arch shim but with the 3-core OSEE config
+# injected before the single-core ee_oscfg.h guard.
+set(SMARTCAROS_MC_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/mc/test_os_multicore.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_os_start_and_down_kernel.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_api_osek.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_scheduler.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_partitioned.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_multicore.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_rpc.c"
+    "${CMAKE_SOURCE_DIR}/pkg/kernel/oo/ee_oo_sched_entry_points.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_change_context.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_activation_cb.c"
+    "${CMAKE_SOURCE_DIR}/pkg/std/kernel/ee_std_stack_monitoring.c"
+)
+
+add_executable(smartcaros_multicore_tests ${SMARTCAROS_MC_SOURCES})
+target_include_directories(smartcaros_multicore_tests PRIVATE
+    ${SMARTCAROS_OS_INCLUDE_DIRS}
+)
+if(MSVC)
+    target_compile_options(smartcaros_multicore_tests PRIVATE
+        /FI${CMAKE_CURRENT_SOURCE_DIR}/mc/ee_oscfg.h)
+else()
+    target_compile_options(smartcaros_multicore_tests PRIVATE
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/mc/ee_oscfg.h)
+endif()
+target_compile_features(smartcaros_multicore_tests PRIVATE c_std_99)
+
+add_test(NAME smartcaros_multicore_tests COMMAND smartcaros_multicore_tests)

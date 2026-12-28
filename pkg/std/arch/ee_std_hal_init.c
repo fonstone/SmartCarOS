@@ -205,8 +205,18 @@ FUNC(void, OS_CODE_INIT)
   CCB.p_lock                  = 0U;
   KDB.p_lock                  = 0U;
 #else
-  /* TODO */
-  /* p_idle_task = (*KDB.tdb_ptr_array)[OSEE_TASK_ARRAY_SIZE + core_id]; */
+  KDB.core_num      = (CoreNumType)OS_CORE_NUM;
+  KDB.p_ccb_table[0] = &CCB;
+  CDB.p_ccb         = &CCB;
+  CDB.p_idle_task   = &tdb_array[OSEE_TASK_ARRAY_SIZE];
+  CDB.p_idle_task->task_func = osEE_idle_hook_wrapper;
+  CDB.core_id       = OS_CORE_ID_MASTER;
+  CCB.p_cdb         = &CDB;
+  CCB.p_curr_app    = NULL;
+  CCB.p_next        = NULL;
+  CCB.core_id       = OS_CORE_ID_MASTER;
+  CCB.is_autosar_core = TRUE;
+  osEE_multicore_ccb_init(&CCB);
 #endif /* OSEE_SINGLECORE */
 
   /* Initialize the Task Description & Control Blocks (TDB & TCB) */
@@ -230,8 +240,9 @@ FUNC(void, OS_CODE_INIT)
   CCB.free_sn_counter = OSEE_ARRAY_ELEMENT_COUNT(sn_array);
   CCB.os_status       = OSEE_KERNEL_STOPPED;
 #else
-  /* TODO: configure how partition the SN in between Cores and set the core as
-           configured*/
+  CCB.p_free_sn       = &(*KDB.p_sn_array)[0U];
+  CCB.free_sn_counter = OSEE_ARRAY_ELEMENT_COUNT(sn_array);
+  CCB.os_status       = OSEE_KERNEL_STOPPED;
 #endif /* OSEE_SINGLECORE */
 
 #if (defined(OSEE_HAS_SCHEDULE_TABLES))

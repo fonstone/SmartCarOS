@@ -10,6 +10,10 @@
 #include "ee_oo_trace.h"
 #endif /* OSEE_HAS_ARTI */
 
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_multicore.h"
+#endif /* !OSEE_SINGLECORE */
+
 #define OSEE_CORTEX_M_HND_ARRAY_SIZE (OSEE_CORTEX_M_MAX_SRC_ID)
 
 static OsEE_cortex_m_hnd_type
@@ -138,6 +142,9 @@ void osEE_cortex_m_dispatch_isr(OsEE_isr_src_id source_id)
     } else {
         osEE_cortex_m_exception_clear_pending((OsEE_reg)source_id);
     }
+#if (!defined(OSEE_SINGLECORE))
+    osEE_do_action_async();
+#endif /* !OSEE_SINGLECORE */
 }
 
 void osEE_cortex_m_default_exception(void)

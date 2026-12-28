@@ -113,6 +113,7 @@ $kernelFiles = @(
     "pkg/kernel/oo/ee_os_start_and_down_kernel.c",
     "pkg/kernel/oo/ee_oo_api_osek.c",
     "pkg/kernel/oo/ee_oo_multicore.c",
+    "pkg/kernel/oo/ee_oo_rpc.c",
     "pkg/kernel/oo/ee_oo_schedule_table.c",
     "pkg/kernel/oo/ee_oo_protection.c",
     "pkg/kernel/oo/ee_oo_tp.c",

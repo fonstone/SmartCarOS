@@ -55,6 +55,8 @@ $osSources = @(
     "pkg/kernel/oo/ee_oo_sched_entry_points.c",
     "pkg/kernel/oo/ee_oo_tp.c",
     "pkg/kernel/oo/ee_oo_trace.c",
+    "pkg/kernel/oo/ee_oo_multicore.c",
+    "pkg/kernel/oo/ee_oo_rpc.c",
     "pkg/std/kernel/ee_std_change_context.c",
     "pkg/std/kernel/ee_std_activation_cb.c",
     "pkg/std/kernel/ee_std_mp.c",

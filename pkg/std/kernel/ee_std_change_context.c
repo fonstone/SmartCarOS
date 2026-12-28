@@ -52,6 +52,144 @@
  */
 #include "ee_internal.h"
 
+#if (!defined(OSEE_SINGLECORE))
+#if defined(__GNUC__)
+#define OSEE_STD_MC_WEAK __attribute__((weak))
+#else
+#define OSEE_STD_MC_WEAK
+#endif
+
+/* Portable CDB array fallback; SoC/port or tests may provide a strong one. */
+OSEE_STD_MC_WEAK OsEE_CDB osEE_cdb_array[OSEE_USED_CORES];
+
+/* Portable spinlock defaults.  The lock word encodes owner core (bits 31..24,
+ * zero means free) and recursion depth (bits 23..0) so that nested core/kernel
+ * lock acquisitions from the same core do not self-deadlock. */
+OSEE_STD_MC_WEAK void osEE_hal_spin_init_lock(OsEE_spin_lock *p_lock)
+{
+  if (p_lock != NULL) {
+    __atomic_store_n(p_lock, 0U, __ATOMIC_RELEASE);
+  }
+}
+
+static uint32_t osEE_std_spin_owner_tag(CoreIdType core_id)
+{
+  return (((uint32_t)core_id + 1UL) << 24U);
+}
+
+OSEE_STD_MC_WEAK OsEE_bool osEE_hal_spin_try_lock(OsEE_spin_lock *p_lock)
+{
+  uint32_t expected;
+  uint32_t owner;
+  CoreIdType const core_id = osEE_get_curr_core_id();
+
+  if (p_lock == NULL) {
+    return OSEE_FALSE;
+  }
+  owner = osEE_std_spin_owner_tag(core_id);
+  expected = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((expected & 0xFF000000UL) == owner) {
+    uint32_t depth = expected & 0x00FFFFFFUL;
+    if (depth < 0x00FFFFFFUL) {
+      uint32_t next = owner | (depth + 1U);
+      return (__atomic_compare_exchange_n(p_lock, &expected, next, 0,
+               __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) != 0) ? OSEE_TRUE
+                                                         : OSEE_FALSE;
+    }
+    return OSEE_FALSE;
+  }
+  expected = 0U;
+  if (__atomic_compare_exchange_n(p_lock, &expected, owner | 1U, 0,
+          __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) != 0) {
+    return OSEE_TRUE;
+  }
+  return OSEE_FALSE;
+}
+
+OSEE_STD_MC_WEAK OsEE_bool osEE_hal_try_spin_lock(OsEE_spin_lock *p_lock)
+{
+  return osEE_hal_spin_try_lock(p_lock);
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_spin_lock(OsEE_spin_lock *p_lock)
+{
+  if (p_lock == NULL) {
+    return;
+  }
+  while (osEE_hal_spin_try_lock(p_lock) == OSEE_FALSE) {
+    /* Spin until acquired. */
+  }
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_spin_unlock(OsEE_spin_lock *p_lock)
+{
+  uint32_t value;
+  uint32_t owner;
+  CoreIdType const core_id = osEE_get_curr_core_id();
+
+  if (p_lock == NULL) {
+    return;
+  }
+  owner = osEE_std_spin_owner_tag(core_id);
+  value = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((value & 0xFF000000UL) != owner) {
+    return;
+  }
+  while (value != 0U) {
+    uint32_t depth = value & 0x00FFFFFFUL;
+    uint32_t next = (depth > 1U) ? (owner | (depth - 1U)) : 0U;
+    if (__atomic_compare_exchange_n(p_lock, &value, next, 0,
+            __ATOMIC_RELEASE, __ATOMIC_RELAXED) != 0) {
+      break;
+    }
+  }
+}
+
+OSEE_STD_MC_WEAK CoreIdType osEE_hal_spin_get_owner(OsEE_spin_lock *p_lock)
+{
+  uint32_t value;
+
+  if (p_lock == NULL) {
+    return OSEE_CORE_ID_INVALID;
+  }
+  value = __atomic_load_n(p_lock, __ATOMIC_ACQUIRE);
+  if ((value & 0xFF000000UL) == 0U) {
+    return OSEE_CORE_ID_INVALID;
+  }
+  return (CoreIdType)(((value >> 24U) & 0xFFU) - 1U);
+}
+
+OSEE_STD_MC_WEAK OsEE_bool osEE_hal_start_core(CoreIdType core_id)
+{
+  (void)core_id;
+  return OSEE_TRUE;
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_signal_core(CoreIdType core_id)
+{
+  (void)core_id;
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_signal_broadcast(void)
+{
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_signal_core_rpc(CoreIdType core_id)
+{
+  (void)core_id;
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_signal_core_shutdown_os(CoreIdType core_id)
+{
+  (void)core_id;
+}
+
+OSEE_STD_MC_WEAK void osEE_hal_signal_core_terminate_app(CoreIdType core_id)
+{
+  (void)core_id;
+}
+#endif /* !OSEE_SINGLECORE */
+
 #if (!defined(OSEE_KERNEL_CHANGE_CONTEXT_FROM_RUNNING_OVERRIDE))
 FUNC(void, OS_CODE)
   osEE_change_context_from_running

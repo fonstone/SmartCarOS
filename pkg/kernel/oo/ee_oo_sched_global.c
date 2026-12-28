@@ -57,6 +57,8 @@
 #error Having a global scheduler in single core environment is a nonsense
 #endif
 
+#include "ee_oo_multicore.h"
+
 FUNC(StatusType, OS_CODE)
   osEE_scheduler_task_activated
 (
@@ -275,6 +277,9 @@ FUNC(OsEE_bool, OS_CODE)
   CONSTP2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA) p_prev = p_ccb->p_curr;
   P2VAR(OsEE_TDB, AUTOMATIC, OS_APPL_DATA)      p_new;
 
+  if (p_cdb == osEE_get_curr_core()) {
+    osEE_do_action_async();
+  }
   /* Lock the Scheduler */
   osEE_lock_kernel();
 

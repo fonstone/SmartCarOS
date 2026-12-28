@@ -25,11 +25,57 @@
 #include "ee_oo_protection.h"
 #endif /* OSEE_HAS_PROTECTION_API */
 
+#if (!defined(OSEE_SINGLECORE))
+#include "ee_oo_multicore.h"
+#include "ee_oo_rpc.h"
+#endif /* !OSEE_SINGLECORE */
+
 #if defined(__GNUC__)
 #define OSEE_START_WEAK __attribute__((weak))
 #else
 #define OSEE_START_WEAK
 #endif
+
+#if (!defined(OSEE_SINGLECORE))
+static boolean osEE_hw_counters_started = FALSE;
+
+static void osEE_barrier2_sync_cb(void)
+{
+    OsEE_KDB *p_kdb = osEE_get_kernel();
+    OsEE_KCB *p_kcb;
+
+    if (p_kdb == NULL) {
+        return;
+    }
+    p_kcb = p_kdb->p_kcb;
+    p_kdb->ar_shutdown_mask = (CoreMaskType)0U;
+    if (p_kcb != NULL) {
+        p_kcb->ar_shutdown_mask = (CoreMaskType)0U;
+    }
+}
+
+static void osEE_barrier3_sync_cb(void)
+{
+    OsEE_KDB *p_kdb = osEE_get_kernel();
+
+    if ((p_kdb != NULL) && (p_kdb->initError == OSEE_FALSE) &&
+        (osEE_hw_counters_started == FALSE)) {
+        osEE_hw_counters_started = TRUE;
+        osEE_counter_start_hardware_counters();
+    }
+}
+
+static void osEE_start_hw_counters_once(void)
+{
+    OsEE_KDB *p_kdb = osEE_get_kernel();
+
+    if ((p_kdb != NULL) && (p_kdb->initError == OSEE_FALSE) &&
+        (osEE_hw_counters_started == FALSE)) {
+        osEE_hw_counters_started = TRUE;
+        osEE_counter_start_hardware_counters();
+    }
+}
+#endif /* !OSEE_SINGLECORE */
 
 #if (!defined(osEE_hal_disable_all_irq))
 #define osEE_hal_disable_all_irq() osEE_hal_disableIRQ()
@@ -57,6 +103,11 @@ static CoreMaskType osEE_core_mask_for_count(CoreNumType core_num)
 static OsEE_TDB *osEE_find_idle_tdb(OsEE_CDB *p_cdb, OsEE_KDB *p_kdb)
 {
     MemSize i;
+    OsEE_TDB *p_fallback = NULL;
+#if (!defined(OSEE_SINGLECORE))
+    CoreIdType const core_id = (p_cdb != NULL) ? p_cdb->core_id
+                                               : osEE_get_curr_core_id();
+#endif
 
     if ((p_cdb != NULL) && (p_cdb->p_idle_task != NULL)) {
         return p_cdb->p_idle_task;
@@ -64,15 +115,38 @@ static OsEE_TDB *osEE_find_idle_tdb(OsEE_CDB *p_cdb, OsEE_KDB *p_kdb)
     if ((p_kdb == NULL) || (p_kdb->p_tdb_ptr_array == NULL)) {
         return NULL;
     }
+#if (!defined(OSEE_SINGLECORE)) && (defined(OSEE_TASK_ARRAY_SIZE))
+    if ((core_id < (CoreIdType)OS_CORE_MAX_NUM) &&
+        (p_kdb->tdb_array_size >
+         (MemSize)(OSEE_TASK_ARRAY_SIZE + (MemSize)core_id))) {
+        OsEE_TDB *p_candidate =
+            (*p_kdb->p_tdb_ptr_array)[OSEE_TASK_ARRAY_SIZE +
+                                      (MemSize)core_id];
+
+        if ((p_candidate != NULL) &&
+            (p_candidate->task_type == OSEE_TASK_TYPE_IDLE)) {
+            return p_candidate;
+        }
+    }
+#endif
     for (i = 0U; i < p_kdb->tdb_array_size; ++i) {
         OsEE_TDB *p_tdb = (*p_kdb->p_tdb_ptr_array)[i];
 
         if ((p_tdb != NULL) &&
             (p_tdb->task_type == OSEE_TASK_TYPE_IDLE)) {
+#if (!defined(OSEE_SINGLECORE))
+            if (p_tdb->orig_core_id == core_id) {
+                return p_tdb;
+            }
+            if (p_fallback == NULL) {
+                p_fallback = p_tdb;
+            }
+#else
             return p_tdb;
+#endif
         }
     }
-    return NULL;
+    return p_fallback;
 }
 
 static void osEE_record_start_error(StatusType error, OsEE_bool notify)
@@ -84,6 +158,11 @@ static void osEE_record_start_error(StatusType error, OsEE_bool notify)
     if (p_kdb != NULL) {
         p_kdb->initError = OSEE_TRUE;
         p_kdb->initErrorCode = error;
+#if (!defined(OSEE_SINGLECORE))
+        if (p_kdb->p_kcb != NULL) {
+            p_kdb->p_kcb->init_error = error;
+        }
+#endif /* !OSEE_SINGLECORE */
     }
     if ((p_ccb != NULL) && (notify == OSEE_TRUE)) {
         p_ccb->last_error = error;
@@ -177,12 +256,12 @@ FUNC(void, OS_CODE) osEE_sync_cores
     p_barrier->enter_mask |= core_mask;
 
     if (p_barrier->enter_mask == p_barrier->wait_mask) {
-        /* Last arrived core releases the whole set. */
-        p_barrier->enter_mask = (CoreMaskType)0U;
-        p_barrier->exit_mask = p_barrier->wait_mask;
+        /* Last arrived core executes the callback before releasing. */
         if (p_barrier->p_synch_cb != NULL) {
             p_barrier->p_synch_cb();
         }
+        p_barrier->enter_mask = (CoreMaskType)0U;
+        p_barrier->exit_mask = p_barrier->wait_mask;
     } else {
         /* Wait until all participating cores reached this round. */
         while ((p_barrier->exit_mask & core_mask) == (CoreMaskType)0U) {
@@ -224,19 +303,45 @@ FUNC(void, OS_CODE) osEE_kcb_data_init(void)
 
 #if (!defined(OSEE_SINGLECORE))
     osEE_hal_spin_init_lock(&p_kdb->p_lock);
+    if (p_kdb->core_num == (CoreNumType)0U) {
+        p_kdb->core_num = (CoreNumType)OS_CORE_NUM;
+    }
+    if (p_kdb->core_num > (CoreNumType)OS_CORE_MAX_NUM) {
+        p_kdb->core_num = (CoreNumType)OS_CORE_MAX_NUM;
+    }
+    osEE_hw_counters_started = FALSE;
+    if (p_kdb->p_kcb != NULL) {
+        OsEE_KCB *p_kcb = p_kdb->p_kcb;
+
+        p_kcb->ar_core_mask = master_mask;
+        p_kcb->not_ar_core_mask = (CoreMaskType)0U;
+        p_kcb->ar_shutdown_mask = (CoreMaskType)0U;
+        p_kcb->ar_num_core_started =
+            (master_mask != (CoreMaskType)0U) ? (CoreNumType)1U
+                                              : (CoreNumType)0U;
+        p_kcb->init_error = E_OK;
+        p_kcb->global_shutdown_flag = FALSE;
+        osEE_hal_spin_init_lock(&p_kcb->lock);
+    }
+    osEE_barrier_init(&p_kdb->start_barrier_1, p_kdb->core_num);
+    osEE_barrier_init(&p_kdb->start_barrier_2, p_kdb->core_num);
+    osEE_barrier_init(&p_kdb->start_barrier_3, p_kdb->core_num);
+    osEE_barrier_init(&p_kdb->shutdown_barrier, p_kdb->core_num);
+    p_kdb->start_barrier_2.p_synch_cb = osEE_barrier2_sync_cb;
+    p_kdb->start_barrier_3.p_synch_cb = osEE_barrier3_sync_cb;
 #else
     p_kdb->p_lock = 0U;
-#endif /* !OSEE_SINGLECORE */
-
     osEE_barrier_init(&p_kdb->start_barrier_1, OS_CORE_NUM);
     osEE_barrier_init(&p_kdb->start_barrier_2, OS_CORE_NUM);
     osEE_barrier_init(&p_kdb->start_barrier_3, OS_CORE_NUM);
     osEE_barrier_init(&p_kdb->shutdown_barrier, OS_CORE_NUM);
+#endif /* !OSEE_SINGLECORE */
 }
 
-FUNC(void, OS_CODE) osEE_ccb_data_init
+static void osEE_ccb_data_init_for_core
 (
-  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb
+  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb,
+  VAR(CoreIdType, AUTOMATIC)               core_id
 )
 {
     OsEE_KDB *p_kdb = osEE_get_kernel();
@@ -246,12 +351,32 @@ FUNC(void, OS_CODE) osEE_ccb_data_init
         return;
     }
 
+#if (defined(OSEE_SINGLECORE))
+    (void)core_id;
     if (p_ccb->p_cdb == NULL) {
         p_ccb->p_cdb = osEE_get_curr_core();
     }
+#else
+    if (p_ccb->p_cdb == NULL) {
+        p_ccb->p_cdb = osEE_get_core(core_id);
+    }
+    if (p_ccb->p_cdb == NULL) {
+        p_ccb->p_cdb = osEE_get_curr_core();
+    }
+#endif /* OSEE_SINGLECORE */
     p_cdb = p_ccb->p_cdb;
+    if (p_cdb != NULL) {
+        p_cdb->p_ccb = p_ccb;
+#if (!defined(OSEE_SINGLECORE))
+        p_cdb->core_id = core_id;
+#endif /* !OSEE_SINGLECORE */
+    }
 
     p_ccb->p_curr = osEE_find_idle_tdb(p_cdb, p_kdb);
+    if ((p_cdb != NULL) && (p_cdb->p_idle_task == NULL) &&
+        (p_ccb->p_curr != NULL)) {
+        p_cdb->p_idle_task = p_ccb->p_curr;
+    }
     p_ccb->p_curr_app = NULL;
     p_ccb->p_next = NULL;
     p_ccb->p_stk_sn = NULL;
@@ -303,18 +428,42 @@ FUNC(void, OS_CODE) osEE_ccb_data_init
     p_ccb->s_isr_os_cnt = 0U;
     p_ccb->d_isr_all_cnt = 0U;
 #if (!defined(OSEE_SINGLECORE))
-    osEE_hal_spin_init_lock(&p_ccb->p_lock);
+    p_ccb->core_id = core_id;
+    osEE_multicore_ccb_init(p_ccb);
+    if (core_id < (CoreIdType)OS_CORE_MAX_NUM) {
+        p_ccb->is_autosar_core = TRUE;
+        if ((p_kdb != NULL) && (p_kdb->p_kcb != NULL)) {
+            CoreMaskType const bit =
+                (CoreMaskType)((CoreMaskType)1U << core_id);
+
+            if ((p_kdb->p_kcb->not_ar_core_mask & bit) !=
+                (CoreMaskType)0U) {
+                p_ccb->is_autosar_core = FALSE;
+            }
+        }
+        if (p_kdb != NULL) {
+            p_kdb->p_ccb_table[core_id] = p_ccb;
+        }
+    }
 #else
+    (void)core_id;
     p_ccb->p_lock = 0U;
 #endif /* !OSEE_SINGLECORE */
     p_ccb->coreState = OS_STATE_INITIALIZED;
     p_ccb->idle_halt_enable = OSEE_FALSE;
 }
 
-FUNC(void, OS_CODE) osEE_idle_task_init(void)
+FUNC(void, OS_CODE) osEE_ccb_data_init
+(
+  P2VAR(OsEE_CCB, AUTOMATIC, OS_APPL_DATA) p_ccb
+)
+{
+    osEE_ccb_data_init_for_core(p_ccb, osEE_get_curr_core_id());
+}
+
+static void osEE_idle_task_init_for_cdb(OsEE_CDB *p_cdb)
 {
     OsEE_KDB *p_kdb = osEE_get_kernel();
-    OsEE_CDB *p_cdb = osEE_get_curr_core();
     OsEE_CCB *p_ccb = (p_cdb != NULL) ? p_cdb->p_ccb : NULL;
     OsEE_TDB *p_idle = osEE_find_idle_tdb(p_cdb, p_kdb);
     OsEE_TCB *p_tcb;
@@ -338,12 +487,47 @@ FUNC(void, OS_CODE) osEE_idle_task_init(void)
     p_tcb->p_first_mtx = NULL;
 #endif /* OSEE_HAS_MUTEX */
 #if (defined(OSEE_ALLOW_TASK_MIGRATION))
-    p_tcb->current_core_id = osEE_get_curr_core_id();
+    p_tcb->current_core_id =
+        (p_cdb != NULL) ? p_cdb->core_id : osEE_get_curr_core_id();
 #endif /* OSEE_ALLOW_TASK_MIGRATION */
 
+    if (p_cdb != NULL) {
+        p_cdb->p_idle_task = p_idle;
+    }
     if (p_ccb != NULL) {
         p_ccb->p_curr = p_idle;
     }
+}
+
+FUNC(void, OS_CODE) osEE_idle_task_init(void)
+{
+    osEE_idle_task_init_for_cdb(osEE_get_curr_core());
+}
+
+static void osEE_init_task_tcb(OsEE_TDB *p_tdb)
+{
+    OsEE_TCB *p_tcb;
+
+    if ((p_tdb == NULL) || (p_tdb->task_type == OSEE_TASK_TYPE_IDLE)) {
+        return;
+    }
+    p_tcb = p_tdb->p_tcb;
+    if (p_tcb == NULL) {
+        return;
+    }
+    p_tcb->status = OSEE_TASK_SUSPENDED;
+    p_tcb->current_num_of_act = 0U;
+    p_tcb->current_prio = p_tdb->ready_prio;
+#if (defined(OSEE_HAS_EVENTS))
+    p_tcb->event_mask = 0U;
+    p_tcb->wait_mask = 0U;
+#endif /* OSEE_HAS_EVENTS */
+#if (defined(OSEE_HAS_MUTEX))
+    p_tcb->p_first_mtx = NULL;
+#endif /* OSEE_HAS_MUTEX */
+#if (defined(OSEE_ALLOW_TASK_MIGRATION))
+    p_tcb->current_core_id = p_tdb->orig_core_id;
+#endif /* OSEE_ALLOW_TASK_MIGRATION */
 }
 
 void osEE_kernel_data_init(void)
@@ -352,6 +536,9 @@ void osEE_kernel_data_init(void)
     OsEE_CDB *p_cdb;
     OsEE_CCB *p_ccb;
     MemSize i;
+#if (!defined(OSEE_SINGLECORE))
+    CoreIdType const core_id = osEE_get_curr_core_id();
+#endif /* !OSEE_SINGLECORE */
 
 #if (defined(OSEE_SINGLECORE))
     p_cdb = &CDB;
@@ -359,18 +546,39 @@ void osEE_kernel_data_init(void)
     p_ccb->p_cdb = p_cdb;
     p_cdb->p_ccb = p_ccb;
 #else
+    osEE_multicore_init();
     p_cdb = osEE_get_curr_core();
     if (p_cdb == NULL) {
         return;
     }
     p_ccb = p_cdb->p_ccb;
     if (p_ccb == NULL) {
+        p_ccb = osEE_get_ccb(core_id);
+    }
+    if (p_ccb == NULL) {
         return;
     }
     p_ccb->p_cdb = p_cdb;
+    p_cdb->p_ccb = p_ccb;
 #endif /* OSEE_SINGLECORE */
 #if (defined(OSEE_API_DYNAMIC))
     osEE_os_init();
+#if (!defined(OSEE_SINGLECORE))
+    osEE_multicore_init();
+    p_cdb = osEE_get_curr_core();
+    if (p_cdb == NULL) {
+        return;
+    }
+    p_ccb = p_cdb->p_ccb;
+    if (p_ccb == NULL) {
+        p_ccb = osEE_get_ccb(core_id);
+    }
+    if (p_ccb == NULL) {
+        return;
+    }
+    p_ccb->p_cdb = p_cdb;
+    p_cdb->p_ccb = p_ccb;
+#endif /* !OSEE_SINGLECORE */
 #endif /* OSEE_API_DYNAMIC */
 
     if (p_kdb != NULL) {
@@ -388,53 +596,81 @@ void osEE_kernel_data_init(void)
     }
 
     osEE_kcb_data_init();
+#if (defined(OSEE_SINGLECORE))
     osEE_ccb_data_init(p_ccb);
+#else
+    osEE_ccb_data_init_for_core(p_ccb, core_id);
+#endif /* OSEE_SINGLECORE */
 
     if (p_kdb != NULL) {
-        if ((p_cdb->p_idle_task == NULL) &&
-            (p_kdb->p_tdb_ptr_array != NULL)) {
-            for (i = 0U; i < p_kdb->tdb_array_size; ++i) {
-                OsEE_TDB *p_tdb = (*p_kdb->p_tdb_ptr_array)[i];
-
-                if ((p_tdb != NULL) &&
-                    (p_tdb->task_type == OSEE_TASK_TYPE_IDLE)) {
-                    p_cdb->p_idle_task = p_tdb;
-                    break;
-                }
-            }
+        if (p_cdb->p_idle_task == NULL) {
+            p_cdb->p_idle_task = osEE_find_idle_tdb(p_cdb, p_kdb);
         }
         if (p_kdb->p_tdb_ptr_array != NULL) {
             for (i = 0U; i < p_kdb->tdb_array_size; ++i) {
-                OsEE_TDB *p_tdb = (*p_kdb->p_tdb_ptr_array)[i];
-                OsEE_TCB *p_tcb;
-
-                if ((p_tdb == NULL) || (p_tdb->task_type == OSEE_TASK_TYPE_IDLE)) {
-                    continue;
-                }
-                p_tcb = p_tdb->p_tcb;
-                if (p_tcb == NULL) {
-                    continue;
-                }
-                p_tcb->status = OSEE_TASK_SUSPENDED;
-                p_tcb->current_num_of_act = 0U;
-                p_tcb->current_prio = p_tdb->ready_prio;
-#if (defined(OSEE_HAS_EVENTS))
-                p_tcb->event_mask = 0U;
-                p_tcb->wait_mask = 0U;
-#endif /* OSEE_HAS_EVENTS */
-#if (defined(OSEE_HAS_MUTEX))
-                p_tcb->p_first_mtx = NULL;
-#endif /* OSEE_HAS_MUTEX */
-#if (defined(OSEE_ALLOW_TASK_MIGRATION))
-                p_tcb->current_core_id = p_tdb->orig_core_id;
-#endif /* OSEE_ALLOW_TASK_MIGRATION */
+                osEE_init_task_tcb((*p_kdb->p_tdb_ptr_array)[i]);
             }
         }
     }
-    osEE_idle_task_init();
+    osEE_idle_task_init_for_cdb(p_cdb);
 #if defined(OSEE_HAS_PROTECTION_API)
     osEE_protection_init();
 #endif /* OSEE_HAS_PROTECTION_API */
+}
+
+FUNC(void, OS_CODE) osEE_kernel_data_init_core
+(
+  VAR(CoreIdType, AUTOMATIC) core_id
+)
+{
+#if (defined(OSEE_SINGLECORE))
+    (void)core_id;
+    osEE_kernel_data_init();
+#else
+    OsEE_CDB *p_cdb = NULL;
+    OsEE_CCB *p_ccb = NULL;
+    OsEE_KDB *p_kdb = osEE_get_kernel();
+    MemSize i;
+
+    if (core_id >= (CoreIdType)OS_CORE_MAX_NUM) {
+        return;
+    }
+    if ((p_kdb != NULL) && (p_kdb->p_ccb_table[core_id] != NULL)) {
+        p_ccb = p_kdb->p_ccb_table[core_id];
+    }
+    if (p_ccb == NULL) {
+        p_cdb = osEE_get_core(core_id);
+        if (p_cdb != NULL) {
+            p_ccb = p_cdb->p_ccb;
+        }
+    }
+    if (p_ccb == NULL) {
+        return;
+    }
+    if (p_ccb->p_cdb != NULL) {
+        p_cdb = (OsEE_CDB *)p_ccb->p_cdb;
+    }
+    if (p_cdb == NULL) {
+        p_cdb = osEE_get_core(core_id);
+    }
+    if (p_cdb == NULL) {
+        return;
+    }
+    p_cdb->core_id = core_id;
+    p_ccb->p_cdb = p_cdb;
+    p_cdb->p_ccb = p_ccb;
+    osEE_ccb_data_init_for_core(p_ccb, core_id);
+    if ((p_kdb != NULL) && (p_kdb->p_tdb_ptr_array != NULL)) {
+        for (i = 0U; i < p_kdb->tdb_array_size; ++i) {
+            OsEE_TDB *p_tdb = (*p_kdb->p_tdb_ptr_array)[i];
+
+            if ((p_tdb != NULL) && (p_tdb->orig_core_id == core_id)) {
+                osEE_init_task_tcb(p_tdb);
+            }
+        }
+    }
+    osEE_idle_task_init_for_cdb(p_cdb);
+#endif /* OSEE_SINGLECORE */
 }
 
 /*==============================================================================
@@ -725,10 +961,32 @@ FUNC(StatusType, OS_CODE) osEE_StartOS
     p_kdb->initErrorCode = E_OK;
     if ((p_kdb->ar_core_mask & core_mask) == (CoreMaskType)0U) {
         p_kdb->ar_core_mask |= core_mask;
-        if (p_kdb->ar_num_core_started < OS_CORE_NUM) {
+#if (defined(OSEE_SINGLECORE))
+        if (p_kdb->ar_num_core_started < (CoreNumType)OS_CORE_NUM) {
+#else
+        if (p_kdb->ar_num_core_started <
+            ((p_kdb->core_num != (CoreNumType)0U)
+                 ? p_kdb->core_num
+                 : (CoreNumType)OS_CORE_NUM)) {
+#endif /* OSEE_SINGLECORE */
             ++p_kdb->ar_num_core_started;
         }
     }
+#if (!defined(OSEE_SINGLECORE))
+    if (p_kdb->p_kcb != NULL) {
+        OsEE_KCB *p_kcb = p_kdb->p_kcb;
+
+        if ((p_kcb->ar_core_mask & core_mask) == (CoreMaskType)0U) {
+            p_kcb->ar_core_mask |= core_mask;
+            if (p_kcb->ar_num_core_started <
+                ((p_kdb->core_num != (CoreNumType)0U)
+                     ? p_kdb->core_num
+                     : (CoreNumType)OS_CORE_NUM)) {
+                ++p_kcb->ar_num_core_started;
+            }
+        }
+    }
+#endif /* !OSEE_SINGLECORE */
     p_idle_tdb = osEE_find_idle_tdb(p_cdb, p_kdb);
     if (p_idle_tdb != NULL) {
         p_ccb->p_curr = p_idle_tdb;
@@ -810,7 +1068,11 @@ FUNC(StatusType, OS_CODE) osEE_StartOS
     /* 14. Global STARTED and hardware counters (master only). */
     if (core_id == OS_CORE_ID_MASTER) {
         p_kdb->osState = OS_STATE_STARTED;
+#if (!defined(OSEE_SINGLECORE))
+        osEE_start_hw_counters_once();
+#else
         osEE_counter_start_hardware_counters();
+#endif /* !OSEE_SINGLECORE */
     }
 
     /* 15. Start the Idle task and let the scheduler run. */
@@ -1050,10 +1312,50 @@ FUNC(void, OS_CODE) osEE_shutdown_os_extra
     /* 6. Mark this core as shut down. */
 #if (!defined(OSEE_SINGLECORE))
     if (p_kdb != NULL) {
-        p_kdb->ar_shutdown_mask |= osEE_core_mask_of(osEE_get_curr_core_id());
+        CoreMaskType const core_bit =
+            osEE_core_mask_of(osEE_get_curr_core_id());
+
+        osEE_lock_kernel();
+        p_kdb->ar_shutdown_mask |= core_bit;
+        if (p_kdb->p_kcb != NULL) {
+            p_kdb->p_kcb->ar_shutdown_mask |= core_bit;
+        }
+        osEE_unlock_kernel();
     }
 #else
     (void)p_kdb;
+#endif /* !OSEE_SINGLECORE */
+}
+
+FUNC(void, OS_CODE) osEE_shutdown_barrier_wait(void)
+{
+#if (!defined(OSEE_SINGLECORE))
+    OsEE_KDB *p_kdb = osEE_get_kernel();
+    CoreMaskType started;
+
+    if (p_kdb == NULL) {
+        return;
+    }
+    osEE_lock_kernel();
+    {
+        CoreMaskType const core_bit =
+            osEE_core_mask_of(osEE_get_curr_core_id());
+
+        p_kdb->ar_shutdown_mask |= core_bit;
+        if (p_kdb->p_kcb != NULL) {
+            p_kdb->p_kcb->ar_shutdown_mask |= core_bit;
+        }
+        started = p_kdb->ar_core_mask;
+        if (p_kdb->p_kcb != NULL) {
+            started |= p_kdb->p_kcb->ar_core_mask;
+        }
+        started |= core_bit;
+        if (started != (CoreMaskType)0U) {
+            p_kdb->shutdown_barrier.wait_mask = started;
+        }
+    }
+    osEE_unlock_kernel();
+    osEE_sync_cores(&p_kdb->shutdown_barrier);
 #endif /* !OSEE_SINGLECORE */
 }
 
@@ -1119,17 +1421,7 @@ FUNC(StatusType, OS_CODE) osEE_ShutdownOS
         osEE_call_shutdown_hook(p_ccb, Error);
 
 #if (!defined(OSEE_SINGLECORE))
-        {
-            CoreMaskType started =
-              p_kdb->ar_core_mask |
-              osEE_core_mask_of(osEE_get_curr_core_id());
-
-            if ((started != (CoreMaskType)0U) &&
-                (p_kdb->shutdown_barrier.wait_mask != started)) {
-                p_kdb->shutdown_barrier.wait_mask = started;
-            }
-            osEE_sync_cores(&p_kdb->shutdown_barrier);
-        }
+        osEE_shutdown_barrier_wait();
 #endif /* !OSEE_SINGLECORE */
 
         osEE_cpu_shutdown();
@@ -1207,6 +1499,9 @@ FUNC(void, OS_CODE) osEE_idle_task_func(void)
         } else {
             osEE_hal_nop();
         }
+#if (!defined(OSEE_SINGLECORE))
+        osEE_do_action_async();
+#endif /* !OSEE_SINGLECORE */
 #if (defined(OSEE_HAS_IDLEHOOK)) || (defined(OSEE_API_DYNAMIC))
         if (p_cdb->p_idle_hook != NULL) {
             p_cdb->p_idle_hook();
